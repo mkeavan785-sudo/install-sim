@@ -181,21 +181,32 @@ export function buildBeamBody(L) {
   return geo;
 }
 
-/** 挂片（L 型：面A竖板 + 面B长扁板 + 面B贴图面），孔心基准在原点。 */
+/** 挂片（★ 官方零件图定案 2026-12-01 重做）：
+ *  面1 = 65宽(X)×205高×3.25厚，法向沿片深、含齿面朝 −Z（立柱正面外侧）；
+ *  底部 90° 水平折臂 45×65×3.25（R4±1 外角 → 低模直角），朝 +Z 外伸（离开
+ *    立柱面板——朝 −Z 会穿面板，物理不可能）；
+ *  3 组齿爪：齿厚 3.8、折臂长 21（A-A ★21）、钩口 0.9±1/R10/R5 ——
+ *    低模 = 小盒 −Z 外伸 + 贴图画钩轮廓（贴图孔位 = 穿模白名单）；
+ *  孔心 (hole_x,147) 平移到原点（core.js 摆位 Euler 已验证，勿动）。 */
 export function buildBracket() {
   const b = DIMS.bracket;
-  const A = bracketBox(b.faceA_row, b.h, b.faceA_depth);   // 竖板
-  const B = bracketBox(b.faceB_row, b.h, b.th);            // 长扁板
-  // 摆位（局部 X=排向, Y=高, Z=片深）：孔心 (hole_x, 147) 放到原点
-  A.translate(b.faceA_row / 2, b.h / 2, b.faceA_depth / 2);
-  B.translate(b.faceB_row / 2, b.h / 2, -b.th / 2);
-  tagMaterial(A, 0); tagMaterial(B, 0);
-  // 面B 外贴图面（z=−th−0.2）
-  const tex = new THREE.PlaneGeometry(b.faceB_row, b.h);
+  const F = bracketBox(b.w, b.h, b.th);            // 面1（含齿含孔）
+  F.translate(b.w / 2, b.h / 2, -b.th / 2);        // z ∈ [−3.25, 0]
+  const FL = bracketBox(b.w, b.flange.t, b.flange.len - b.th);   // 底部折臂（朝 +Z 外伸）
+  FL.translate(b.w / 2, b.flange.t / 2, (b.flange.len - b.th) / 2);
+  const solids = [F, FL];
+  for (const ty of b.teeth.ys) {                   // 3 组齿爪（低模小盒，穿过贴图面=白名单）
+    const T = bracketBox(b.teeth.th, b.teeth.hgt, b.teeth.arm);
+    T.translate(b.hole_x + b.teeth.dx, ty, -b.th - b.teeth.arm / 2);
+    solids.push(T);
+  }
+  for (const s of solids) tagMaterial(s, 0);
+  // 面1 含齿面贴图（−Z 侧外贴 0.2）
+  const tex = new THREE.PlaneGeometry(b.w, b.h);
   tex.rotateY(Math.PI);
-  tex.translate(b.faceB_row / 2, b.h / 2, -b.th - 0.2);
+  tex.translate(b.w / 2, b.h / 2, -b.th - 0.2);
   tagMaterial(tex, 1);
-  const geo = mergeGeoms([A, B, tex]);
+  const geo = mergeGeoms([...solids, tex]);
   // 孔心 (hole_x,147) → 原点
   geo.translate(-b.hole_x, -147, 0);
   return geo;
@@ -219,9 +230,10 @@ export function buildBolt() {
   return g;
 }
 
-/** 垫圈：薄圆环（低模 24 面）。 */
+/** 垫圈：薄圆环（低模 24 面）。★ M10 平垫外径 Ø21（原 Ø42 过大，
+ *  会在梁钩爪后露出弧形碎片——2026-12-01 渲染验证发现并修正）。 */
 export function buildWasher() {
-  const g = new THREE.CylinderGeometry(21, 21, 2.5, 12);
+  const g = new THREE.CylinderGeometry(10.5, 10.5, 2.5, 12);
   g.rotateX(Math.PI / 2);
   return g;
 }

@@ -69,9 +69,11 @@ export function columnLegTexture() {
   return tex;
 }
 
-/** 挂片面B贴图：3 组**钩形缺口**（开口向下的 U 形钩——横梁挂齿穿过缺口嵌入
- *  立柱三角孔，结构关系表咬合链；不是圆点）+ 2 个 Φ11 孔 + R6 孔。
- *  挂片高 205，不周期平铺 → 单张贴图 128×1024。 */
+/** 挂片面1贴图（★ 官方零件图定案 2026-12-01 重画，旧"U 形钩"已废）：
+ *  3 组齿爪缺口轮廓（A旋转详图：钩口 0.9±1、R10/R5 —— 低模示意为带圆角的爪形黑块，
+ *    内挖 0.9 细缝示意钩口）+ Ø11 螺栓孔×2（@72/147，★75）+ Ø10 工艺孔（顶下 17→y188）
+ *  + 大圆工艺孔（中部 y≈117，内含 S 形齿爪投影示意）+ 底部 10×40 长圆槽（5 离底）。
+ *  面1 高 205 不周期平铺 → 单张贴图 128×1024；孔位 = 穿模白名单。 */
 export function bracketFaceTexture() {
   const b = DIMS.bracket;
   const W = 128, H = 1024;
@@ -79,30 +81,38 @@ export function bracketFaceTexture() {
   cv.width = W; cv.height = H;
   const g = cv.getContext("2d");
   g.clearRect(0, 0, W, H);
-  const sx = W / b.faceB_row, sy = H / b.h;      // px per mm
+  const sx = W / b.w, sy = H / b.h;              // px per mm（X/Y 各自换算，两轴比例不同）
   const X = (mm) => mm * sx, Y = (mm) => H - mm * sy;
   g.fillStyle = "#14161a";
-  // 3 组钩形缺口：U 形钩（开口朝下），钩宽 ≈2R、深 ≈2R（让位轮廓示意）
-  for (const hy of b.hooks.ys) {
-    const x0 = X(b.hole_x), y0 = Y(hy);
-    const w = b.hooks.r * 2.3 * sx, d = b.hooks.r * 2.0 * sy;
+  // 3 组齿爪让位区：圆角黑块（宽 ≈ 水滴槽 12、高 ≈ 齿盒+钩部余量），
+  // 中心在齿厚度中心线（=孔中心线 hole_x）；内挖 0.9 细缝示意钩口
+  for (const ty of b.teeth.ys) {
+    const cx = X(b.hole_x + b.teeth.dx), cy = Y(ty);
+    const w = 12 * sx, hgt = (b.teeth.hgt + 5) * sy;
     g.beginPath();
-    g.moveTo(x0 - w / 2, y0);                    // 左上
-    g.lineTo(x0 - w / 2, y0 + d);                // 左壁向下
-    g.lineTo(x0 - w / 6, y0 + d);                // 底左
-    g.lineTo(x0 - w / 6, y0 + d * 0.45);         // 内壁（钩尖）
-    g.lineTo(x0 + w / 6, y0 + d * 0.45);
-    g.lineTo(x0 + w / 6, y0 + d);                // 底右
-    g.lineTo(x0 + w / 2, y0 + d);                // 右壁
-    g.lineTo(x0 + w / 2, y0);
-    g.closePath(); g.fill();
+    if (g.roundRect) g.roundRect(cx - w / 2, cy - hgt / 2, w, hgt, 4 * sx);
+    else g.rect(cx - w / 2, cy - hgt / 2, w, hgt);
+    g.fill();
+    // 钩口 0.9：细亮缝（底色横线，示意爪尖与板面之间的嵌缝）
+    g.fillStyle = "#2a2e34";                     // 近底色，弱化即可
+    g.fillRect(cx - w / 2 + 2, cy - 0.45 * b.teeth.gap * sy, w - 4, Math.max(1, 0.9 * sy));
+    g.fillStyle = "#14161a";
   }
-  // 2 个 Φ11 螺栓孔（最顶 147 = 螺栓孔）
+  // 2 个 Φ11 螺栓孔（@72/147，最顶 147 = 螺栓孔）
   for (const hy of b.hole_ys) {
-    g.beginPath(); g.arc(X(b.hole_x), Y(hy), DIMS.hole_d / 2 * sx, 0, Math.PI * 2); g.fill();
+    g.beginPath(); g.arc(X(b.hole_x), Y(hy), b.hole_d / 2 * sx, 0, Math.PI * 2); g.fill();
   }
-  // R6 孔（高 188，示意）
-  g.beginPath(); g.arc(X(b.faceB_row * 0.6), Y(188), 6 * sx, 0, Math.PI * 2); g.fill();
+  // Ø10 工艺孔（顶下 17 → y=188）
+  g.beginPath(); g.arc(X(b.hole_x), Y(188), 5 * sx, 0, Math.PI * 2); g.fill();
+  // 大圆工艺孔（中部 y≈117）+ S 形齿爪投影示意（A-A 剖切区域）
+  g.beginPath(); g.arc(X(b.hole_x), Y(117), 18 * sx, 0, Math.PI * 2);
+  g.lineWidth = 2; g.strokeStyle = "#14161a"; g.stroke();
+  // 底部 10×40 长圆槽（离底 5）
+  const sx0 = X(b.hole_x), y0 = Y(45), y1 = Y(5);
+  g.beginPath();
+  if (g.roundRect) g.roundRect(sx0 - 5 * sx, y0, 10 * sx, y1 - y0, 5 * sx);
+  else g.rect(sx0 - 5 * sx, y0, 10 * sx, y1 - y0);
+  g.fill();
   const tex = new THREE.CanvasTexture(cv);
   tex.anisotropy = 8;
   return tex;
