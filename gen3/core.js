@@ -63,8 +63,10 @@ function makeTextSprite(text, opt = {}) {
 /** 创建渲染核心。返回 { scene, camera, renderer, controls, layers, stats, setView } */
 export function createCore(container) {
   const scene = new THREE.Scene();
-  scene.background = new THREE.Color(0x11151b);
-  scene.fog = new THREE.Fog(0x11151b, 60000, 220000);
+  /* 【2026-12-02 做亮堂点】深灰实验室底 → 工地亮蓝灰天空（与 gen2 场景同色系），
+     材料本色在亮背景下对比清晰、白天观感 */
+  scene.background = new THREE.Color(0x9fb3c8);
+  scene.fog = new THREE.Fog(0x9fb3c8, 80000, 300000);
 
   const camera = new THREE.PerspectiveCamera(45, 1, 10, 500000);
   camera.up.set(0, 0, 1);                       // ★ Z-up（warehouse 坐标系）
@@ -96,20 +98,25 @@ export function createCore(container) {
   controls.target.set(37800, 6700, 9000);
   controls.update();
 
-  scene.add(new THREE.HemisphereLight(0xcfd8e6, 0x30363f, 0.9));
-  const sun = new THREE.DirectionalLight(0xffffff, 1.1);
+  /* 【2026-12-02 提亮】半球光 0.9→1.25（地面反光色调同步提亮），
+     主阳光 1.1→1.4，补光 0.35→0.5，再补一盏环境底光防底面死黑 */
+  scene.add(new THREE.HemisphereLight(0xe8f0f8, 0x8a95a3, 1.25));
+  const sun = new THREE.DirectionalLight(0xffffff, 1.4);
   sun.position.set(30000, -40000, 50000);
   scene.add(sun);
-  const fill = new THREE.DirectionalLight(0x9fb6d8, 0.35);
+  const fill = new THREE.DirectionalLight(0xcfe0f0, 0.5);
   fill.position.set(-40000, 30000, 20000);
   scene.add(fill);
+  const fill2 = new THREE.DirectionalLight(0xfff2df, 0.3);
+  fill2.position.set(-20000, 45000, 8000);
+  scene.add(fill2);
 
   /* ============================================================
    * 真比例地坪（七项-6，移植 buildSite；Z-up：PlaneGeometry 天然平躺在 XY）
    * SITE 可变（属性面板改长宽/旋转/颜色后 rebuildSite 重建）。
    * 尺寸在 load() 里按内容包围盒 + 3m 施工余量确定 —— 1:1 真实比例。
    * ============================================================ */
-  const SITE = { length: 100000, width: 40000, rot: 0, color: "#8f979d", gridStep: 5000,
+  const SITE = { length: 100000, width: 40000, rot: 0, color: "#a8afb4", gridStep: 5000,
                  cx: 37800, cy: 6700 };
   const siteGroup = new THREE.Group();
   siteGroup.rotation.z = THREE.MathUtils.degToRad(SITE.rot);
@@ -197,21 +204,38 @@ export function createCore(container) {
     onProgress(25, "解析立柱分段…");
     for (const col of wh.columns) {
       const isFront = col.id.endsWith("-F");
-      const rz = isFront ? 180 : 0;              // 面板朝排外
+      const rz = isFront ? 180 : 0;              // 面板朝排外（F柱 Z180 / B柱 0，gen2 已验证）
+      /* 【★ 2026-12-02 装配纠错（对齐 gen2 buildFrameAssembly 已验证值）】
+       *   底脚 ZP1110：U套腹板贴立柱前面板 → Y 偏移 ∓37（F柱−37/B柱+37，CAD 实测 37）；
+       *   对接套 ZP3181：外套腹板同样贴面板 → 旋转与立柱**相反**（F柱0/B柱180）；
+       *   顶件 ZP6106：顶板偏片内 ∓91（F柱−91/B柱+91），旋转同样与立柱相反；
+       *   垫板/柱段随立柱 rz。 */
       minX = Math.min(minX, col.x); maxX = Math.max(maxX, col.x);
       minY = Math.min(minY, col.y); maxY = Math.max(maxY, col.y);
       for (const st of col.stack) {
+        let dy = 0, rzThis = rz;
+        if (st.code === "ZP1110") dy = isFront ? -37 : 37;
+        else if (st.code === "ZP3181") { rzThis = isFront ? 0 : 180; dy = isFront ? -37 : 37; }
+        else if (st.code === "ZP6106") { rzThis = isFront ? 0 : 180; dy = isFront ? -91 : 91; }
         if (st.code === "ZB4015" || st.code === "ZB4016")
           put(st.code, "upright", col.x, col.y, st.z0, 0, 0, rz, "col" + (st.z1 - st.z0));
         else
-          put(st.code, "upright", col.x, col.y, (st.z0 + st.z1) / 2);
+          put(st.code, "upright", col.x, col.y + dy, (st.z0 + st.z1) / 2, 0, 0, rzThis);
       }
     }
 
     onProgress(45, "解析斜撑链…");
+    /* 【★ 2026-12-02 之字形纠错】布点表的 side（F/B）决定斜撑 lean 方向 ——
+     *   F=低端在前柱（rx=deg，gen2 upDir=−1 基准）/ B=低端在后柱（rx=−deg，镜像基准）。
+     *   之前 data.json 导出丢了 side ⇒ 整库斜撑顺边倒（之字形装成平行 ////）。
+     *   x 偏移 ∓14：斜撑截面让出立柱腿位（gen2 sideX=upDir*14）。 */
     const braceCode = (L) =>
       L === 1394 ? "HB2002" : L === 1465 ? "HB2002_UP" : L === 1363 ? "HB2002_LAST" : "HB2002_H";
-    for (const br of wh.braces) put(braceCode(br.L), "brace", br.x, br.y, br.z, br.deg, 0, 90);
+    for (const br of wh.braces) {
+      const side = br.side || "F";
+      put(braceCode(br.L), "brace", br.x + (side === "F" ? -14 : 14), br.y, br.z,
+          side === "F" ? br.deg : -br.deg, 0, 90);
+    }
 
     onProgress(60, "解析横梁与挂片…");
     for (const b of wh.beams) {
@@ -222,16 +246,28 @@ export function createCore(container) {
          back 梁 ⇒ 开口 +Y ⇒ ry=0
          （不能用 rx=180：会把顶板加强筋翻到底部——断面上下不对称） */
       put("LB8020", "beam", cx, b.y, b.z_top, 0, b.side === "front" ? 180 : 0, 0);
-      const front = b.side === "front";
-      const sY = front ? 1 : -1;
-      const zk = b.z_top + 42;                   // 最顶孔 = 梁高中心 +42
+      const zk = b.z_top + 42;                   // 最顶孔 = 梁高中心 +42（=挂片孔147 → 802）
+      /* 【★★ 2026-12-02 挂片朝向纠错（CAD 实测 · 开发日志 2026-12-01 方向确认）】
+       *   挂片背板厚 3.25 **沿排方向 X**（主视图实测 X∈[28.4,31.6]）——
+       *   旧版按 11-30 结论装成法向沿片深（转了 90°），是错的。
+       *   正确：背板 ⊥ 排方向，贴在立柱 Ω 型腿**侧面**（x=榀片中心±30，腿 |X|=26..28）；
+       *   钩爪从背板背面伸 12.7 跨过腿勾住（指向榀片中心）；
+       *   板宽 65 沿片深 Y、高 205 沿 Z；两 Φ11 孔 z = 梁高中心 −33 / +42（727/802）。
+       *   Euler(0,90,90)：局部 X→Y / Y→Z / Z→X —— 左端挂片齿朝 −X（指向榀片中心）；
+       *   Euler(0,270,90)：右端挂片镜像，齿朝 +X。两端各自指向所在榀片中心。 */
+      const holeZs = [zk - 75, zk];              // = 727 / 802（★75 孔距）
       for (const px of [b.x + 30, b.x + bayW - 30]) {
-        put("LP0101", "bracket", px, b.y, zk, front ? -90 : 90, 0, front ? 180 : 0);
-        put("BOLT", "fastener", 0, 0, 0);        // 占位防 undefined（下面覆盖）
-        instances.get("BOLT").list.pop();
-        put("BOLT", "fastener", px, b.y + sY * 6, zk, front ? -90 : 90, 0, 0);
-        put("WASHER", "fastener", px, b.y + sY * 4, zk, front ? -90 : 90, 0, 0);
-        put("NUT", "fastener", px, b.y - sY * 3, zk, front ? -90 : 90, 0, 0);
+        const left = px === b.x + 30;
+        put("LP0101", "bracket", px, b.y, zk, 0, left ? 90 : 270, 90);
+        /* 梁-柱连接螺栓（CAD 三级装配树：螺栓轴沿排方向 X，头朝跨中可见）：
+         *   每端 2 孔各一套（2 孔 × 2 端 × 8400 梁 = 33600 = BOM 紧固件数 ✔）
+         *   六角头 → 平垫 → 挂片背板 → 立柱腿壁 → 法兰螺母（位置偏移照搬 gen2 已验证值） */
+        const dir = left ? 1 : -1;               // 跨中方向
+        for (const hz of holeZs) {
+          put("BOLT", "fastener", px, b.y, hz, 0, dir * 90, 0);
+          put("WASHER", "fastener", px + dir * 5, b.y, hz, 0, dir * 90, 0);
+          put("NUT", "fastener", px - dir * 12, b.y, hz, 0, dir * 90, 0);
+        }
       }
     }
 
