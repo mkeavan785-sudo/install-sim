@@ -21,6 +21,7 @@
 import * as THREE from "three";
 import { OrbitControls } from "../vendor/OrbitControls.js";
 import { DIMS } from "./spec.js";
+import * as ff from "./fastener_family.js";
 import { loadRules, getRules } from "./rules.js";
 import {
   buildColumn, buildBrace, buildBeamBody, buildBracket,
@@ -47,6 +48,14 @@ export const CODE_NAME = {
   WASHER_M12: "平垫圈 M12", NUT_M12: "法兰螺母 M12",
   SPRING_W10: "弹簧垫圈 M10", HP1002: "斜撑大垫圈 Φ42×Φ11",
   ANCHOR_M16: "化学锚栓 M16×250(埋130)",
+  BOLT_H: "六角头螺栓(半牙)", HX70: "内六角圆柱头", HX70F: "沉头内六角", HX70P: "盘头内六角",
+  FLANGE_B: "六角法兰螺栓", CARRIAGE: "马车螺栓(方颈)", ANCHOR_L: "地脚螺栓(L型)",
+  STUD: "双头螺柱", U_BOLT: "U 型螺栓(抱箍)", EYE_BOLT: "吊环螺栓", TBOLT: "T 型螺栓",
+  WING_B: "蝶形螺栓",
+  NUT1_M10: "1 型六角螺母", NUT2_M12: "2 型加厚螺母", NUT_THIN: "薄六角螺母(0型)",
+  NUT_NYLON: "尼龙防松螺母", NUT_SLOT: "开槽螺母", NUT_CAP: "盖形螺母", NUT_ROUND: "圆螺母",
+  NUT_WELD: "四方焊接螺母", NUT_T: "T 型螺母", NUT_WING: "蝶形螺母", NUT_SQ: "四方螺母",
+  SPRING_L: "轻型弹簧垫圈", WASHER_TOOTH: "齿形垫圈", WASHER_STOP: "止动垫圈", WASHER_DISC: "碟形弹簧垫圈",
 };
 
 /** 文字精灵（地坪长宽尺寸标注；移植 frame_stage.makeTextSprite） */
@@ -287,7 +296,7 @@ export function createCore(container) {
       mats = matsCache.get("mats:LP0101") ||
         matsCache.set("mats:LP0101", [mat(DIMS.color.BRACKET), std(bracketFaceTexture())])
           .get("mats:LP0101");
-    } else if (/^(BOLT|WASHER|NUT|SPRING|HP1002|ANCHOR_M16)/.test(code)) {
+    } else if (/^(BOLT|WASHER|NUT|SPRING|HP1002|ANCHOR_M16|HX70|FLANGE_B|CARRIAGE|ANCHOR_L|STUD|U_BOLT|EYE_BOLT|TBOLT|WING_B|NUT2|NUT_THIN|NUT_NYLON|NUT_SLOT|NUT_CAP|NUT_ROUND|NUT_WELD|NUT_T|NUT_WING|NUT_SQ|WASHER_TOOTH|WASHER_STOP|WASHER_DISC)/.test(code)) {
       /* 【2026-12-02 紧固件族】GB 低模 + 螺纹贴图（用户指令）——尺寸全部来自
        *   model_rules.fastener（spec_catalog 单一事实源）。
        *   ★ mats 可能是数组（螺栓=钢+螺纹贴图）：参数化几何自带正确 groups，
@@ -307,6 +316,34 @@ export function createCore(container) {
         else if (code === "HP1002") res = buildBraceWasher();
         else if (code === "ANCHOR_M16")
           res = buildAnchorChem(F.gb[16], 16, 250, F.usage.anchor.embed, F.washer[16]);
+        /* ---- 全款家族（2026-12-02 用户知识库：GB/DIN 常用款，spec 见 model_rules.fastener.family） ---- */
+        else if (code === "BOLT_H") res = ff.fHexBoltHalf(F.gb[12], 12, 50);
+        else if (code === "HX70") res = ff.fSocketHead(F.gb[8], 8, 25);
+        else if (code === "HX70F") res = ff.fFlatHead(F.gb[8], 8, 20);
+        else if (code === "HX70P") res = ff.fPanHead(F.gb[6], 6, 16);
+        else if (code === "FLANGE_B") res = ff.fFlangeBolt(F.gb[10], 10, 30);
+        else if (code === "CARRIAGE") res = ff.fCarriage(F.gb[8], 8, 40);
+        else if (code === "ANCHOR_L") res = ff.fAnchorL(F.gb[16], 16, 300);
+        else if (code === "STUD") res = ff.fStud(F.gb[12], 12, 100);
+        else if (code === "U_BOLT") res = ff.fUBolt(F.gb[12], 12, 60);
+        else if (code === "EYE_BOLT") res = ff.fEyeBolt(F.gb[12], 12, 24);
+        else if (code === "TBOLT") res = ff.fTBolt(F.gb[8], 8, 30);
+        else if (code === "WING_B") res = ff.fWingBolt(F.gb[8], 8, 40);
+        else if (code === "NUT1_M10") res = buildHexNut1(F.gb[10], 10);
+        else if (code === "NUT2_M12") res = ff.fNut2(F.gb[12], 12);
+        else if (code === "NUT_THIN") res = ff.fNutThin(F.gb[10], 10);
+        else if (code === "NUT_NYLON") res = ff.fNutNylon(F.gb[10], 10);
+        else if (code === "NUT_SLOT") res = ff.fNutSlot(F.gb[12], 12);
+        else if (code === "NUT_CAP") res = ff.fNutCap(F.gb[10], 10);
+        else if (code === "NUT_ROUND") res = ff.fNutRound(F.gb[20], 20);
+        else if (code === "NUT_WELD") res = ff.fNutWeld(F.gb[10], 10);
+        else if (code === "NUT_T") res = ff.fNutT(F.gb[8], 8);
+        else if (code === "NUT_WING") res = ff.fNutWing(F.gb[8], 8);
+        else if (code === "NUT_SQ") res = ff.fNutSq(F.gb[10], 10);
+        else if (code === "SPRING_L") res = ff.fSpringL(F.spring[10]);
+        else if (code === "WASHER_TOOTH") res = ff.fWasherTooth(F.washer[10]);
+        else if (code === "WASHER_STOP") res = ff.fWasherStop(F.washer[16]);
+        else if (code === "WASHER_DISC") res = ff.fWasherDisc(F.washer[10]);
         geoCache.set(gk, res);
       }
       const res = geoCache.get(gk);

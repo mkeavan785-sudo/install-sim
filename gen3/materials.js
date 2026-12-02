@@ -74,16 +74,26 @@ function itemGeo(core, code) {
   return core.buildCodeGeo(code, 0).geo;
 }
 
+/** 家族信息（model_rules.fastener.family）—— 标记/标准/备注展示 */
+let FAMILY = null;
+function famOf(code) { return (FAMILY || []).find((f) => f.code === code) || null; }
+
 /* ============================================================ 创建物料库 */
 /* ============================================================ 分类目录 */
 const CATS = [
   { id: "struct", name: "立柱系统", codes: ["ZP5010", "ZP1110", "ZP3181", "ZB4015", "ZB4016", "ZP6106"] },
   { id: "beam", name: "梁与挂片", codes: ["LB8020", "LP0101"] },
   { id: "brace", name: "支撑", codes: ["HB2002", "HB2002_UP", "HB2002_LAST", "HB2002_H"] },
-  { id: "fx", name: "紧固件", codes: ["ANCHOR_M16", "HP1002", "BOLT", "BOLT_L", "BOLT_M12",
-      "WASHER", "WASHER_M12", "SPRING_W10", "NUT", "NUT_M12"] },
+  /* 紧固件三大类（2026-12-02 用户知识库：GB 国标 + DIN 全款） */
+  { id: "fbolt", name: "螺栓", codes: ["BOLT", "BOLT_L", "BOLT_H", "HX70", "HX70F", "HX70P",
+      "FLANGE_B", "CARRIAGE", "ANCHOR_L", "ANCHOR_M16", "STUD", "U_BOLT", "EYE_BOLT", "TBOLT", "WING_B"] },
+  { id: "fnut", name: "螺母", codes: ["NUT", "NUT1_M10", "NUT2_M12", "NUT_THIN", "NUT_NYLON",
+      "NUT_SLOT", "NUT_CAP", "NUT_ROUND", "NUT_WELD", "NUT_T", "NUT_WING", "NUT_SQ", "NUT_M12"] },
+  { id: "fwash", name: "垫圈", codes: ["WASHER", "WASHER_M12", "SPRING_W10", "SPRING_L",
+      "WASHER_TOOTH", "WASHER_STOP", "WASHER_DISC", "HP1002"] },
 ];
 
+/** 家族信息（model_rules.fastener.family）—— 标记/标准/备注展示 */
 /* ============================================================ 创建物料库 */
 export function createMaterials(core, diy) {
   let built = false;
@@ -123,7 +133,7 @@ export function createMaterials(core, diy) {
     /^ZB/.test(code) ? 0x4a7fb5 : code === "LB8020" ? 0xd88a3a :
     code.startsWith("HB") ? 0x5a9e8f : /^ZP/.test(code) ? 0x8a9098 :
     /ANCHOR/.test(code) ? 0x7a8694 : /HP1002|WASHER|SPRING/.test(code) ? 0x8a929a :
-    0x9aa0a8;
+    /NUT/.test(code) ? 0x99a1a9 : 0x9aa0a8;
   let stageXCursor = null;               // 摆放游标（沿场地后缘排布）
 
   function nextStageSpot(width) {
@@ -305,6 +315,7 @@ export function createMaterials(core, diy) {
     if (built) return;
     await ensureRegistry();
     const R = getRules();
+    FAMILY = R.fastener?.family || [];
     const list = $("#matList");
     list.innerHTML = "";
     for (const cat of CATS) {
@@ -326,9 +337,11 @@ export function createMaterials(core, diy) {
         const mi = document.createElement("div");
         mi.className = "mi";
         const cnt = core.instances.get(code)?.list.length || 0;
+        const fam = famOf(code);
         mi.innerHTML = `<b>${CODE_NAME[code] || code}</b>` +
           `<em class="codebadge">${code}</em>` +
-          `<span class="cnt">库内 ${cnt.toLocaleString()} 件</span>`;
+          `<span class="cnt">库内 ${cnt.toLocaleString()} 件</span>` +
+          (fam ? `<span class="mark">${fam.mark}</span>` : "");
         item.appendChild(mi);
         const chev = document.createElement("span");
         chev.className = "chev"; chev.textContent = "▾";
@@ -348,6 +361,9 @@ export function createMaterials(core, diy) {
         det.innerHTML =
           `<div class="irow"><span>外形尺寸</span><b>${s2.x.toFixed(0)} × ${s2.y.toFixed(0)} × ${s2.z.toFixed(0)} mm</b></div>` +
           (holes.length ? `<div class="irow"><span>已验证孔位</span><b>${holes.length} 组</b></div>` : "") +
+          (fam ? `<div class="irow"><span>标准</span><b>${fam.std}</b></div>` +
+                 `<div class="irow"><span>标记写法</span><b>${fam.mark}</b></div>` +
+                 `<div class="pnote">${fam.note}</div>` : "") +
           (R.mating[code] ? `<div class="pnote">${R.mating[code]}</div>` : "") +
           (dg ? `<img class="dwg" src="./drawings/${dg}" alt="图纸">` : `<div class="pnote">（无图纸渲染档）</div>`) +
           `<div class="matImport">` +
