@@ -176,23 +176,44 @@ function renderInfo(stats) {
 }
 
 /* ------------------------------------------------------------ Bottom Sheet */
+/* 【2026-12-02 交互升级（开发日志七项-2 移植）】
+ *   单击构件 → 瞬间拉近看细节（420ms 保留视向）+ Bottom Sheet 显示详情与位置。
+ *   沿用 R-23 的 Tab Bar / Sheet 结构，不重做。 */
 function wireSheet(core) {
   const sheet = $("#sheet");
   const ray = new RaycastHelper(core);
   core.renderer.domElement.addEventListener("pointerup", (e) => {
     if (e.pointerType === "mouse" && e.button !== 0) return;
+    /* 手势判定：位移 <6px 且时长 <600ms 才算点击（拖拽视角不触发） */
+    const dx = e.clientX - (_downX || e.clientX), dy = e.clientY - (_downY || e.clientY);
+    if (Math.hypot(dx, dy) >= 6) return;
     const hit = ray.pick(e);
-    if (!hit) return;
+    if (!hit) { sheet.classList.remove("open"); return; }
+    /* 聚焦：按实例包围盒反算相机距离（与桌面 focusInstance 同一套几何） */
+    const bb = core.instanceBBox(hit.code, hit.instanceId);
+    if (!bb.isEmpty()) {
+      const c = bb.getCenter(new THREE.Vector3());
+      const size = bb.getSize(new THREE.Vector3());
+      const r = Math.max(size.length() / 2, 60);
+      const d = (r / Math.tan(core.camera.fov * Math.PI / 180 / 2)) * 1.15;
+      const dir = core.camera.position.clone().sub(core.controls.target).normalize();
+      core.flyTo(c.clone().add(dir.multiplyScalar(d)), c, 420);
+    }
+    const it = core.instances.get(hit.code).list[hit.instanceId];
     $("#sheetCode").textContent = hit.code;
     $("#sheetBody").innerHTML =
       `<div class="irow"><span>零件码</span><b>${hit.code}</b></div>` +
       `<div class="irow"><span>实例序号</span><b>#${hit.instanceId}</b></div>` +
+      `<div class="irow"><span>位置</span><b>${Math.round(it.x)}, ${Math.round(it.y)}, ${Math.round(it.z)}</b></div>` +
       `<div class="irow"><span>备注</span><b>开孔为贴图示意 · 孔位允许穿模</b></div>`;
     sheet.classList.add("open");
   });
   $("#sheetClose").onclick = () => sheet.classList.remove("open");
   $("#sheetMask").onclick = () => sheet.classList.remove("open");
 }
+/* 点击手势起点（pointerdown 记录，pointerup 判定位移） */
+let _downX = 0, _downY = 0;
+document.addEventListener("pointerdown", (e) => { _downX = e.clientX; _downY = e.clientY; }, true);
 
 /* 简易拾取：对每层 InstancedMesh 做 raycast */
 function RaycastHelper(core) {

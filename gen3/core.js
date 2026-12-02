@@ -1,5 +1,5 @@
 /* ============================================================================
- * gen3/core.js —— 渲染核心（★ 无 UI：场景/数据/实例组装/图层/相机预设）
+ * gen3/core.js —— 渲染核心（场景/数据/实例组装/图层/相机/地坪/拾取/高亮）
  * ----------------------------------------------------------------------------
  * 【为什么抽出来】桌面版(main.js)与手机版(mobile.js)共用同一套渲染事实，
  *   「同一事实只写一遍」—— UI 各写各的，核心只有一个。
@@ -10,6 +10,13 @@
  *   beam     承载梁
  *   bracket  挂片
  *   fastener 螺栓/垫圈/螺母
+ *
+ * 【2026-12-02 UI/操作设计移植（开发日志七项改造 → gen3）】
+ *   ② 滚轮 zoomSpeed 2.4 + zoomToCursor（朝鼠标缩放）+ minDistance 20（贴得近小件）
+ *   ③ 右键让给业务（选轴心/移件）→ mouseButtons.RIGHT=-1，平移改中键
+ *   ⑥ 真比例地坪：内容包围盒 + 3m 施工余量，5m 网格 + 工地黄线双边界 + 四角角标
+ *      + 长宽尺寸标注（可改长宽/90°旋转/颜色 —— rebuildSite）
+ *   通用飞行 flyTo(pos,tgt,dur)：单击构件 420ms 拉近等 UI 共用
  * ==========================================================================*/
 import * as THREE from "three";
 import { OrbitControls } from "../vendor/OrbitControls.js";
@@ -25,6 +32,33 @@ import {
 const mat = (color) => new THREE.MeshLambertMaterial({ color });
 const std = (map, color = 0xffffff) =>
   new THREE.MeshLambertMaterial({ color, map, transparent: true, alphaTest: 0.15 });
+
+/** 零件码 → 中文名（详情面板用；与 BOM/识别表口径一致） */
+export const CODE_NAME = {
+  ZP1110: "立柱底脚", ZB4015: "立柱下节", ZB4016: "立柱上节",
+  ZP3181: "对接外套", ZP5010: "垫板", ZP6106: "柱顶件",
+  HB2002: "斜撑", HB2002_UP: "斜撑(上段)", HB2002_LAST: "斜撑(末段)", HB2002_H: "横撑",
+  LB8020: "承载横梁(LB8007抱合梁)", LP0101: "挂片(重型)",
+  BOLT: "六角螺栓 M10", WASHER: "平垫圈", NUT: "六角螺母",
+};
+
+/** 文字精灵（地坪长宽尺寸标注；移植 frame_stage.makeTextSprite） */
+function makeTextSprite(text, opt = {}) {
+  const cv = document.createElement("canvas");
+  cv.width = 1024; cv.height = 256;
+  const ctx = cv.getContext("2d");
+  ctx.clearRect(0, 0, 1024, 256);
+  ctx.font = `bold ${opt.size || 110}px "Consolas","Microsoft YaHei",monospace`;
+  ctx.textAlign = "center"; ctx.textBaseline = "middle";
+  ctx.fillStyle = opt.color || "#ffd76a";
+  ctx.fillText(text, 512, 128);
+  const tex = new THREE.CanvasTexture(cv);
+  tex.anisotropy = 4;
+  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false }));
+  const w = opt.width || 6000;
+  sp.scale.set(w, w / 4, 1);
+  return sp;
+}
 
 /** 创建渲染核心。返回 { scene, camera, renderer, controls, layers, stats, setView } */
 export function createCore(container) {
@@ -43,6 +77,19 @@ export function createCore(container) {
   controls.enableDamping = true;
   controls.dampingFactor = 0.08;
   controls.touches = { ONE: THREE.TOUCH.ROTATE, TWO: THREE.TOUCH.DOLLY_PAN };
+  /* 【滚轮灵敏度（开发日志七项-7）】默认 1.0 每格只缩 5% 太迟钝 → 2.4；
+     zoomToCursor 朝鼠标位置缩放更符合直觉；minDistance 500→20，
+     否则贴不到 25mm 垫圈这类小件（单击构件看细节就看不到细节）。 */
+  controls.zoomSpeed = 2.4;
+  controls.zoomToCursor = true;
+  controls.minDistance = 20;
+  controls.maxDistance = 200000;
+  controls.maxPolarAngle = Math.PI / 2 - 0.02;
+  controls.screenSpacePanning = true;
+  /* 【右键让给业务（七项-3/5：右键=选轴心/移件）】OrbitControls 没有"禁用"取值，
+     RIGHT 传 -1 时 switch 落不到 case → STATE.NONE，右键完整让给 ui.js；
+     平移改中键。 */
+  controls.mouseButtons = { LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.PAN, RIGHT: -1 };
   /* ★ 相机/target 必须有初值：position=(0,0,0) 与 target 重合时
      OrbitControls.update() 计算球坐标会出现 0/0 ⇒ NaN（黑屏根因） */
   camera.position.set(40000, -55000, 30000);
@@ -57,15 +104,64 @@ export function createCore(container) {
   fill.position.set(-40000, 30000, 20000);
   scene.add(fill);
 
-  // 地面参考网格
-  {
-    const grid = new THREE.Group();
-    const g1 = new THREE.GridHelper(120000, 1200, 0x2a323c, 0x1c2229);
-    const g2 = new THREE.GridHelper(120000, 12, 0x3a4652, 0x3a4652);
-    for (const g of [g1, g2]) { g.rotation.x = Math.PI / 2; grid.add(g); }
-    grid.position.set(37800, 6700, 0);
-    scene.add(grid);
+  /* ============================================================
+   * 真比例地坪（七项-6，移植 buildSite；Z-up：PlaneGeometry 天然平躺在 XY）
+   * SITE 可变（属性面板改长宽/旋转/颜色后 rebuildSite 重建）。
+   * 尺寸在 load() 里按内容包围盒 + 3m 施工余量确定 —— 1:1 真实比例。
+   * ============================================================ */
+  const SITE = { length: 100000, width: 40000, rot: 0, color: "#8f979d", gridStep: 5000,
+                 cx: 37800, cy: 6700 };
+  const siteGroup = new THREE.Group();
+  siteGroup.rotation.z = THREE.MathUtils.degToRad(SITE.rot);
+  scene.add(siteGroup);
+  let slabMesh = null;
+
+  function buildSite() {
+    while (siteGroup.children.length) siteGroup.remove(siteGroup.children[0]);
+    const L = SITE.length, W = SITE.width;
+    const hl = L / 2, hw = W / 2;
+    // ① 混凝土地坪（颜色可改；receiveShadow 未开——用户要求无阴影）
+    slabMesh = new THREE.Mesh(
+      new THREE.PlaneGeometry(L, W),
+      new THREE.MeshLambertMaterial({ color: SITE.color }));
+    slabMesh.userData.isGround = true;
+    siteGroup.add(slabMesh);
+    // ② 5m 网格（1 格 = 5m 实际尺寸）
+    const gpts = [];
+    for (let x = -hl; x <= hl + 1; x += SITE.gridStep) gpts.push(x, -hw, 0.5, x, hw, 0.5);
+    for (let y = -hw; y <= hw + 1; y += SITE.gridStep) gpts.push(-hl, y, 0.5, hl, y, 0.5);
+    const gg = new THREE.BufferGeometry();
+    gg.setAttribute("position", new THREE.Float32BufferAttribute(gpts, 3));
+    siteGroup.add(new THREE.LineSegments(gg,
+      new THREE.LineBasicMaterial({ color: 0x9aa2a8, transparent: true, opacity: 0.3 })));
+    // ③ 场地边界：工地黄线双框（外框 + 内框 300mm）+ 四角 L 形角标（图纸惯例）
+    const border = (inset, opacity) => {
+      const a = hl - inset, b = hw - inset;
+      const p = [new THREE.Vector3(-a, -b, 1), new THREE.Vector3(a, -b, 1),
+                 new THREE.Vector3(a, b, 1), new THREE.Vector3(-a, b, 1),
+                 new THREE.Vector3(-a, -b, 1)];
+      siteGroup.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(p),
+        new THREE.LineBasicMaterial({ color: 0xf3c518, transparent: true, opacity })));
+    };
+    border(0, 0.95);
+    border(300, 0.55);
+    const mark = 2500;
+    for (const [sx, sy] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
+      const p = [new THREE.Vector3(sx * hl, sy * (hw - mark), 1),
+                 new THREE.Vector3(sx * hl, sy * hw, 1),
+                 new THREE.Vector3(sx * (hl - mark), sy * hw, 1)];
+      siteGroup.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(p),
+        new THREE.LineBasicMaterial({ color: 0xf3c518, transparent: true, opacity: 0.9 })));
+    }
+    // ④ 长宽尺寸标注
+    const dimL = makeTextSprite(`${Math.round(L)} mm`, {});
+    dimL.position.set(0, -hw - 1800, 1200);
+    siteGroup.add(dimL);
+    const dimW = makeTextSprite(`${Math.round(W)} mm`, {});
+    dimW.position.set(-hl - 2200, 0, 1200);
+    siteGroup.add(dimW);
   }
+  buildSite();
 
   /* 图层组（按大类） */
   const layers = {};
@@ -77,6 +173,11 @@ export function createCore(container) {
 
   const geoCache = new Map();
   const braceGeoCache = new Map();
+  const meshes = new Map();      // code → InstancedMesh（拾取/高亮/移件共用）
+  const codeBBox = new Map();    // code → 局部包围盒（实例矩阵变换后即世界包围盒）
+  /* 实例总表（core 作用域）：code → { layer, list, mesh }；load() 填充，
+     ui.js/mobile.js 经返回值 instances 读写实例位置与数量 */
+  const instances = new Map();
 
   /** 加载布局 → 组装 InstancedMesh。onProgress(pct, text) 汇报进度。 */
   async function load(onProgress = () => {}) {
@@ -85,17 +186,20 @@ export function createCore(container) {
     const wh = await (await fetch("./data.json")).json();
     const S = wh.summary, bayW = S["货格宽"];
 
-    /* code → {list, layer} */
-    const inst = new Map();
+    /* 实例表直接用 core 作用域的 instances（ui.js 可读写实例位置） */
     const put = (code, layer, x, y, z, rx = 0, ry = 0, rz = 0, geoKey = null) => {
-      if (!inst.has(code)) inst.set(code, { layer, list: [] });
-      inst.get(code).list.push({ x, y, z, rx, ry, rz, geoKey });
+      if (!instances.has(code)) instances.set(code, { layer, list: [] });
+      instances.get(code).list.push({ x, y, z, rx, ry, rz, geoKey });
     };
+    /* 内容包围盒（X/Y）→ 地坪真比例尺寸（七项-6：内容 + 3m 施工余量） */
+    let minX = 1e9, maxX = -1e9, minY = 1e9, maxY = -1e9;
 
     onProgress(25, "解析立柱分段…");
     for (const col of wh.columns) {
       const isFront = col.id.endsWith("-F");
       const rz = isFront ? 180 : 0;              // 面板朝排外
+      minX = Math.min(minX, col.x); maxX = Math.max(maxX, col.x);
+      minY = Math.min(minY, col.y); maxY = Math.max(maxY, col.y);
       for (const st of col.stack) {
         if (st.code === "ZB4015" || st.code === "ZB4016")
           put(st.code, "upright", col.x, col.y, st.z0, 0, 0, rz, "col" + (st.z1 - st.z0));
@@ -124,7 +228,7 @@ export function createCore(container) {
       for (const px of [b.x + 30, b.x + bayW - 30]) {
         put("LP0101", "bracket", px, b.y, zk, front ? -90 : 90, 0, front ? 180 : 0);
         put("BOLT", "fastener", 0, 0, 0);        // 占位防 undefined（下面覆盖）
-        inst.get("BOLT").list.pop();
+        instances.get("BOLT").list.pop();
         put("BOLT", "fastener", px, b.y + sY * 6, zk, front ? -90 : 90, 0, 0);
         put("WASHER", "fastener", px, b.y + sY * 4, zk, front ? -90 : 90, 0, 0);
         put("NUT", "fastener", px, b.y - sY * 3, zk, front ? -90 : 90, 0, 0);
@@ -135,7 +239,7 @@ export function createCore(container) {
     const dummy = new THREE.Object3D();
     const euler = new THREE.Euler();
     let triTotal = 0, nInst = 0;
-    for (const [code, { layer, list }] of inst) {
+    for (const [code, { layer, list }] of instances) {
       let geo, mats;
       if (code === "ZB4015" || code === "ZB4016") {
         const L = list[0].geoKey ? +list[0].geoKey.slice(3) : 0;
@@ -173,17 +277,49 @@ export function createCore(container) {
       im.instanceMatrix.needsUpdate = true;
       im.userData.code = code;
       layers[layer].add(im);
+      /* 拾取/聚焦/高亮用：每码 mesh + 局部包围盒（实例矩阵变换后即世界包围盒） */
+      geo.computeBoundingBox();
+      meshes.set(code, im);
+      codeBBox.set(code, geo.boundingBox.clone());
       triTotal += (geo.groups.reduce((s, g) => s + g.count, 0) / 3) * list.length;
       nInst += list.length;
     }
+
+    /* 地坪按内容包围盒 + 3m 施工余量（真比例 1:1），居中覆盖内容 */
+    SITE.cx = (minX + maxX) / 2; SITE.cy = (minY + maxY) / 2;
+    SITE.length = Math.ceil((maxX - minX + 6000) / 1000) * 1000;
+    SITE.width = Math.ceil((maxY - minY + 6000) / 1000) * 1000;
+    siteGroup.position.set(SITE.cx, SITE.cy, 0);
+    buildSite();
 
     onProgress(100, "就绪");
     const stats = {
       order: wh.project, summary: S, nInst, triTotal,
       seconds: (performance.now() - t0) / 1000,
-      perCode: [...inst.entries()].map(([code, v]) => ({ code, layer: v.layer, n: v.list.length })),
+      perCode: [...instances.entries()].map(([code, v]) => ({ code, layer: v.layer, n: v.list.length })),
     };
     return stats;
+  }
+
+  /* ============================================================ 相机飞行 */
+  /* 通用缓动飞行（smoothstep；飞行期间禁用 controls 避免 damping 覆盖）。
+     开发日志：单击构件要"瞬间拉近"用 420ms；俯瞰/复位等用 600~900ms 从容节奏。 */
+  let flyAnim = null;
+  function flyTo(pos, target, durMs = 600) {
+    flyAnim = {
+      startPos: camera.position.clone(), endPos: pos.clone(),
+      startTarget: controls.target.clone(), endTarget: target.clone(),
+      t0: performance.now(), dur: durMs,
+    };
+    controls.enabled = false;
+  }
+  function tickFly() {
+    if (!flyAnim) return;
+    const t = Math.min(1, (performance.now() - flyAnim.t0) / flyAnim.dur);
+    const e = t * t * (3 - 2 * t);
+    camera.position.lerpVectors(flyAnim.startPos, flyAnim.endPos, e);
+    controls.target.lerpVectors(flyAnim.startTarget, flyAnim.endTarget, e);
+    if (t >= 1) { flyAnim = null; controls.enabled = true; }
   }
 
   /* 相机视图预设（warehouse 坐标系；第一榀在 x 0..2100） */
@@ -197,24 +333,94 @@ export function createCore(container) {
   function setView(name, dur = 600) {
     const v = VIEWS[name];
     if (!v) return;
-    const p1 = new THREE.Vector3(...v.pos), t1 = new THREE.Vector3(...v.tgt);
-    if (!dur || dur <= 0) {                       // ★ dur=0 直接落位（除零→NaN 防御）
-      camera.position.copy(p1);
-      controls.target.copy(t1);
+    flyTo(new THREE.Vector3(...v.pos), new THREE.Vector3(...v.tgt),
+          !dur || dur <= 0 ? 0 : dur);
+    if (!dur || dur <= 0) {                     // ★ dur=0 直接落位（除零→NaN 防御）
+      flyAnim = null; controls.enabled = true;
+      camera.position.set(...v.pos);
+      controls.target.set(...v.tgt);
       controls.update();
-      return;
     }
-    const p0 = camera.position.clone(), t0 = controls.target.clone();
-    const start = performance.now();
-    (function step() {
-      const k = Math.min(1, (performance.now() - start) / dur);
-      const e = 1 - Math.pow(1 - k, 3);
-      camera.position.lerpVectors(p0, p1, e);
-      controls.target.lerpVectors(t0, t1, e);
-      controls.update();
-      if (k < 1) requestAnimationFrame(step);
-    })();
   }
+
+  /* ============================================================ 场地坐标互转（七项-5/6） */
+  /* 地坪左下角为原点、X 沿长边、Y 沿宽边、Z 向上，单位 mm；
+     地坪旋转/平移后 worldToSite 自动换算（siteGroup 逆变换）。 */
+  function worldToSite(v) {
+    const p = siteGroup.worldToLocal(v.clone());
+    return { x: p.x + SITE.length / 2, y: p.y + SITE.width / 2, z: p.z };
+  }
+  function siteToWorld(x, y, z) {
+    const p = new THREE.Vector3(x - SITE.length / 2, y - SITE.width / 2, z);
+    return siteGroup.localToWorld(p);
+  }
+
+  /* ============================================================ 拾取（命中判定与状态响应分层 · R-14） */
+  /* pickAt 只回答"点到了什么"，不改任何状态 —— 单击/双击/右键各自决定怎么响应。
+     目标 = 可见图层的 InstancedMesh + 地坪。返回：
+       { type:"comp",   mesh, instanceId, code, point }   命中构件实例
+       { type:"ground", point }                            命中地坪
+       null                                                落空 */
+  const raycaster = new THREE.Raycaster();
+  const pointer = new THREE.Vector2();
+  function pickAt(clientX, clientY) {
+    const rect = renderer.domElement.getBoundingClientRect();
+    pointer.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+    pointer.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+    raycaster.setFromCamera(pointer, camera);
+    const targets = [];
+    if (slabMesh) targets.push(slabMesh);
+    for (const k of Object.keys(layers)) {
+      if (!layers[k].visible) continue;
+      for (const ch of layers[k].children) targets.push(ch);
+    }
+    const hits = raycaster.intersectObjects(targets, false);
+    if (!hits.length) return null;
+    const h = hits[0];
+    if (h.object === slabMesh) return { type: "ground", point: h.point.clone() };
+    return { type: "comp", mesh: h.object, instanceId: h.instanceId,
+             code: h.object.userData.code, point: h.point.clone() };
+  }
+
+  /* ---- 实例世界包围盒（geo 局部 bbox × 实例矩阵）---- */
+  const _m4 = new THREE.Matrix4();
+  function instanceBBox(code, i, out = new THREE.Box3()) {
+    const mesh = meshes.get(code);
+    mesh.getMatrixAt(i, _m4);
+    return out.copy(codeBBox.get(code)).applyMatrix4(_m4);
+  }
+
+  /* ---- 实例移动（右键拖件/坐标编辑共用；更新 list + instanceMatrix）---- */
+  const _dummy = new THREE.Object3D();
+  const _euler = new THREE.Euler();
+  function setInstancePos(code, i, x, y, z) {
+    const rec = instances.get(code);
+    const it = rec.list[i];
+    it.x = x; it.y = y; it.z = z;
+    _dummy.position.set(x, y, z);
+    _euler.set(it.rx * Math.PI / 180, it.ry * Math.PI / 180, it.rz * Math.PI / 180);
+    _dummy.setRotationFromEuler(_euler);
+    _dummy.updateMatrix();
+    meshes.get(code).setMatrixAt(i, _dummy.matrix);
+    meshes.get(code).instanceMatrix.needsUpdate = true;
+  }
+
+  /* ---- 同码高亮（七项-2 双击"看来路"的 gen3 适配：来路=同码全库实例族）----
+     setColorAt 首次调用会把 instanceColor 缓冲零初始化（=黑），
+     所以必须先全部刷白再点金。 */
+  let hlCode = null;
+  function highlightCode(code) {
+    for (const [c, mesh] of meshes) {
+      if (!mesh.instanceColor && c !== code) continue;
+      const n = instances.get(c).list.length;
+      const gold = new THREE.Color(0xffd76a), white = new THREE.Color(0xffffff);
+      for (let i = 0; i < n; i++)
+        mesh.setColorAt(i, c === code ? gold : white);
+      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+    }
+    hlCode = code;
+  }
+  function clearHighlight() { if (hlCode) highlightCode(null); hlCode = null; }
 
   function resize() {
     const w = container.clientWidth, h = container.clientHeight;
@@ -224,11 +430,25 @@ export function createCore(container) {
     renderer.setSize(w, h);
   }
 
+  /* 暂停渲染循环（测试/后台标签页用：主线程让出，拾取/数据逻辑照常跑） */
+  let renderPaused = false;
+  function pauseRender(v) { renderPaused = !!v; }
+
   function animate() {
     requestAnimationFrame(animate);
+    if (renderPaused) return;
+    tickFly();
     controls.update();
     renderer.render(scene, camera);
   }
 
-  return { scene, camera, renderer, controls, layers, load, setView, resize, animate, VIEWS };
+  /* mesh 引用回填实例表（load 后调用一次） */
+  for (const [code, rec] of instances) rec.mesh = meshes.get(code);
+
+  return {
+    scene, camera, renderer, controls, layers, load, setView, resize, animate, VIEWS,
+    flyTo, pickAt, SITE, siteGroup, buildSite, worldToSite, siteToWorld,
+    instances, meshes, codeBBox, instanceBBox, setInstancePos,
+    highlightCode, clearHighlight, pauseRender,
+  };
 }
