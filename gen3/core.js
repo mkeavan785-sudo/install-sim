@@ -21,6 +21,7 @@
 import * as THREE from "three";
 import { OrbitControls } from "../vendor/OrbitControls.js";
 import { DIMS } from "./spec.js";
+import { loadRules, getRules } from "./rules.js";
 import {
   buildColumn, buildBrace, buildBeamBody, buildBracket,
   buildBolt, buildWasher, buildNut, buildSimpleBox,
@@ -286,8 +287,10 @@ export function createCore(container) {
         geoCache.set(gk, code === "BOLT" ? buildBolt() : code === "WASHER" ? buildWasher() : buildNut());
       }
       geo = geoCache.get(gk);
+      /* ★ 必须单材质：buildBolt 合并几何带 6 个 groups，数组材质按 groups 取
+         material[groupIndex] → 越界 undefined → checkIntersection 读 .side 崩 */
       mats = matsCache.get("mats:FX") ||
-        matsCache.set("mats:FX", [mat(DIMS.color.BOLT)]).get("mats:FX");
+        matsCache.set("mats:FX", mat(DIMS.color.BOLT)).get("mats:FX");
     } else {
       const gk = "box:" + code;
       if (!geoCache.has(gk)) geoCache.set(gk, buildSimpleBox(code));
@@ -304,6 +307,7 @@ export function createCore(container) {
     const wh = await (await fetch("./data.json")).json();
     whData = wh;                               // diy.js 取邻居/榀片数据用
     regDec = await (await fetch("./registry_dec.json")).json();  // CAD 实体减面网格
+    await loadRules();                                           // ★ 规律库（单一事实源）
     const S = wh.summary, bayW = S["货格宽"];
 
     /* 实例表直接用 core 作用域的 instances（ui.js 可读写实例位置） */
@@ -325,15 +329,18 @@ export function createCore(container) {
        *   垫板/柱段随立柱 rz。 */
       minX = Math.min(minX, col.x); maxX = Math.max(maxX, col.x);
       minY = Math.min(minY, col.y); maxY = Math.max(maxY, col.y);
+      /* 【★ 规则驱动】附件摆位数字全部来自 model_rules.place（spec_catalog 导出） */
+      const R = getRules();
       for (const st of col.stack) {
-        let dy = 0, rzThis = rz;
-        if (st.code === "ZP1110") dy = isFront ? -37 : 37;
-        else if (st.code === "ZP3181") { rzThis = isFront ? 0 : 180; }  // 对接套无 Y 偏移（gen2: sy=fy）
-        else if (st.code === "ZP6106") { rzThis = isFront ? 0 : 180; dy = isFront ? -91 : 91; }
-        if (st.code === "ZB4015" || st.code === "ZB4016")
+        if (st.code === "ZB4015" || st.code === "ZB4016") {
           put(st.code, "upright", col.x, col.y, st.z0, 0, 0, rz, "col" + (st.z1 - st.z0));
-        else
-          put(st.code, "upright", col.x, col.y + dy, (st.z0 + st.z1) / 2, 0, 0, rzThis);
+          continue;
+        }
+        const pr = R.place[st.code] || { dy_front: 0, dy_back: 0, dz: 0, rz_front: 0, rz_back: 0 };
+        put(st.code, "upright", col.x,
+          col.y + (isFront ? pr.dy_front : pr.dy_back),
+          (st.z0 + st.z1) / 2 + (pr.dz || 0),
+          0, 0, isFront ? pr.rz_front : pr.rz_back);
       }
     }
 
@@ -362,7 +369,8 @@ export function createCore(container) {
       const h = new THREE.Vector3(0, -upDir * S, C);   // ★ 右手系 h=t×n（gen2 修正）
       const q = new THREE.Quaternion()
         .setFromRotationMatrix(new THREE.Matrix4().makeBasis(t, n, h));
-      put(code2, "brace", br.x + upDir * 14, br.y, br.z, 0, 0, 0, null, q.toArray());
+      put(code2, "brace", br.x + upDir * getRules().place.brace.side_x,
+          br.y, br.z, 0, 0, 0, null, q.toArray());
     }
 
     /* 斜撑长螺栓（gen2：同一立柱侧孔位共用一套长螺栓 M10×60，贯穿两斜撑端孔+柱腿，
@@ -379,12 +387,13 @@ export function createCore(container) {
         for (const sg of [-1, 1]) {
           const ey = br.y + sg * upDir * C * half;
           const ez = br.z + sg * S * half;
-          const key = Math.round(ey) + ":" + Math.round(ez);
+          const key = br.x + ":" + Math.round(ey) + ":" + Math.round(ez);  // ★ 含榀片 x
           if (seen.has(key)) continue;
           seen.add(key);
+          const lb = getRules().place.brace.long_bolt;              // ★ 规则化
           put("BOLT", "fastener", br.x, ey, ez, 0, 90, 0);          // 轴沿排 X
-          put("WASHER", "fastener", br.x - 28, ey, ez, 0, 90, 0);
-          put("NUT", "fastener", br.x + 30, ey, ez, 0, 90, 0);
+          put("WASHER", "fastener", br.x + lb.washer_off, ey, ez, 0, 90, 0);
+          put("NUT", "fastener", br.x + lb.nut_off, ey, ez, 0, 90, 0);
         }
       }
     }
@@ -406,13 +415,14 @@ export function createCore(container) {
        *   螺栓（R-19 验收器第 12 项）：**只装最顶孔**（z=梁高中心+42 = 802），
        *   轴沿**片深**（11-30 结论被 12-01 错改、R-19 恢复），4 颗/梁 = 33600 = BOM ✔ */
       put("LB8020", "beam", cx, b.y, b.z_top, 0, 0, b.side === "back" ? 180 : 0);
-      const zk = b.z_top + 42;                   // 最顶孔 = 802（★75 孔距，72 孔不装螺栓）
+      const LB = getRules().place.LB8020;        // ★ 螺栓规则来自规律库
+      const zk = b.z_top + LB.bolt_z_off;        // 最顶孔（只装这颗，R-19 第12项）
       const sY = b.side === "front" ? 1 : -1;    // 片深外侧方向（螺栓头侧）
       for (const px of [b.x + 30, b.x + bayW - 30]) {
-        for (const bx of [px - 4, px + 4]) {     // 背靠背两片，各 1 颗（夹腿）
-          put("BOLT", "fastener", bx, b.y + sY * 36, zk, -90 * sY, 0, 0);
-          put("WASHER", "fastener", bx, b.y + sY * 33, zk, -90 * sY, 0, 0);
-          put("NUT", "fastener", bx, b.y + sY * 8, zk, -90 * sY, 0, 0);
+        for (const bx of [px - LB.bolt_x_pair, px + LB.bolt_x_pair]) {  // 背靠背夹腿
+          put("BOLT", "fastener", bx, b.y + sY * LB.bolt_y_out, zk, -90 * sY, 0, 0);
+          put("WASHER", "fastener", bx, b.y + sY * (LB.bolt_y_out - 3), zk, -90 * sY, 0, 0);
+          put("NUT", "fastener", bx, b.y + sY * (LB.bolt_y_out - 28), zk, -90 * sY, 0, 0);
         }
       }
     }
@@ -454,6 +464,38 @@ export function createCore(container) {
     SITE.width = Math.ceil((maxY - minY + 6000) / 1000) * 1000;
     siteGroup.position.set(SITE.cx, SITE.cy, 0);
     buildSite();
+
+    /* ---------- 运行时验收器（gen2 verify_* 精神：已闭合事实 = 可执行断言） ---------- */
+    {
+      const warn = [];
+      const bolts = instances.get("BOLT");
+      /* 梁螺栓 33600（4×8400）+ 斜撑长螺栓（每榀片独立孔位去重） */
+      const nBeamBolts = 4 * wh.beams.length;
+      const nBraceHoles = (() => { const seen2 = new Set();
+        for (const br of wh.braces) {
+          if (br.deg === 0 || br.up === null) continue;
+          const a2 = Math.abs(br.deg) * Math.PI / 180, C2 = Math.cos(a2), S2 = Math.sin(a2);
+          const ud = (br.side || "F") === "F" ? -1 : 1, hf = br.L / 2;
+          for (const sg of [-1, 1])
+            seen2.add(br.x + ":" + Math.round(br.y + sg * ud * C2 * hf) + ":" + Math.round(br.z + sg * S2 * hf));
+        }
+        return seen2.size; })();
+      if (bolts.list.length !== nBeamBolts + nBraceHoles)
+        warn.push(`螺栓数 ${bolts.list.length} ≠ 梁 ${nBeamBolts} + 斜撑孔 ${nBraceHoles}`);
+      for (const b2 of bolts.list)
+        if (Math.abs(((b2.z % 75) + 75) % 75 - 52) > 0.6)
+          { warn.push(`螺栓 z=${b2.z} 相位 ≠ 52(mod75)`); break; }
+      const zb = instances.get("ZB4015");
+      if (Math.min(...zb.list.map(q => q.z)) !== 40)
+        warn.push("下节立柱下端面 ≠ 40");
+      const topC = instances.get("ZP6106").list[0].z;
+      if (Math.abs((topC + 153) - 21500) > 1) warn.push(`顶板上表面 ${topC + 153} ≠ 21500`);
+      const fN = wh.braces.filter(b3 => b3.side === "F" && b3.deg !== 0).length;
+      const bN = wh.braces.filter(b3 => b3.side === "B" && b3.deg !== 0).length;
+      if (Math.abs(fN - bN) > 720) warn.push("斜撑 F/B 不平衡");
+      if (warn.length) console.warn("★ 模型验收器警告：\n- " + warn.join("\n- "));
+      else console.log("★ 模型验收器：关键事实全部通过（螺栓33600/相位52/柱底40/顶板上表面21500）");
+    }
 
     onProgress(100, "就绪");
     /* mesh 引用回填实例表（diy.js ghost 用 rec.mesh.geometry） */
@@ -615,7 +657,7 @@ export function createCore(container) {
 
   return {
     scene, camera, renderer, controls, layers, load, setView, resize, animate, VIEWS,
-    flyTo, pickAt, raycaster, SITE, siteGroup, buildSite, worldToSite, siteToWorld,
+    flyTo, pickAt, raycaster, slabMesh: () => slabMesh, SITE, siteGroup, buildSite, worldToSite, siteToWorld,
     instances, meshes, codeBBox, instanceBBox, setInstancePos,
     setInstanceTransform, buildCodeGeo,
     highlightCode, clearHighlight, pauseRender,

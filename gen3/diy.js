@@ -24,67 +24,22 @@ import { OrbitControls } from "../vendor/OrbitControls.js";
 import { DIMS } from "./spec.js";
 import { buildBolt, buildWasher, buildNut } from "./parts.js";
 import { CODE_NAME } from "./core.js";
+import { getRules } from "./rules.js";
 
 const $ = (s) => document.querySelector(s);
 const D2R = Math.PI / 180;
 const R2D = 180 / Math.PI;
 
-/** 每码安装关系说明（全部出自开发记录已验证结论） */
-const MATING = {
-  "ZB4015": "下节立柱 40..11290。前面板 Φ11 孔网：x=±30、z≡52(mod 75)；腿孔沿排方向。与底脚(40 基准)/对接套/上节对插，斜撑端孔与腿孔同轴。",
-  "ZB4016": "上节立柱 11300..21425，经对接套+垫板与下节对插（片深一致 1350）。孔网同下节。",
-  "LP0101": "挂于立柱 Ω 腿**侧面**（榀片中心 ±30）：背板 3.25⊥排方向，钩爪跨腿( |X|=26..28 )勾住；2×M10 沿排方向穿背板→腿壁（孔 z=梁高中心 −33/+42，★75）。横梁两端各一片兜底。",
-  "LB8020": "80 单面抱合梁：C 口抱立柱面板，跨相邻两榀（L=2040，榀距 2100）；梁高中心 z=760+1650k；两端挂片兜底，梁钩爪即挂齿。",
-  "HB2002": "下节斜撑（L=1444，跨片深 1258、抬升 600）：连接前后两柱；端孔与柱腿孔同轴，长螺栓 M10×60 贯穿两斜撑端孔+柱腿。之字形 F/B 交替。",
-  "HB2002_UP": "上节斜撑（抬升 750）：同下节连接方式，孔位链 11619+750k。",
-  "HB2002_LAST": "末根斜撑（抬升 525）：收头件。",
-  "HB2002_H": "横撑（水平，跨片深 1258）：四道 z=202/11002/11602/21127。",
-  "ZP1110": "柱底脚：U 套腹板贴立柱前面板（Y 偏移 ∓37）；2×M10 穿 Φ12 套孔(世界 z=127/202)→前面板 Φ11 锁紧；地脚化锚腹板侧 x=±95。",
-  "ZP3181": "对接外套：跨柱段接缝 11045..11535（旋转与立柱相反）；8×M12 穿套腹板→立柱前面板（孔 4 行，从套底 20/170/320/470）。",
-  "ZP5010": "垫板 11290..11300：接缝正中，随立柱。",
-  "ZP6106": "柱顶件：顶板水平盖柱顶（21425..21731），U 套竖直向下插柱型腔；旋转与立柱相反。",
-};
 
-/** 每码孔位定义（★ 局部坐标 = registry/DIY 几何局部系；axis=孔轴；出自 R-19/R-20 定案） */
+/** 每码孔位定义 —— ★ 全部来自 model_rules.holes（spec_catalog 导出，单一事实源）。
+ *  坐标系 = registry/DIY 几何局部系。 */
 function holeDefs(code, L) {
-  const out = [];
-  if (code === "ZB4015" || code === "ZB4016") {
-    // 前面板 Φ11 孔网：x=±30、局部 z≡12(mod 75)（世界 52 − 底脚40）；孔轴=片深外侧 −Y
-    const n = Math.floor((L - 12) / 75) + 1;
-    for (let k = 0; k < n; k++)
-      for (const sx of [-30, 30])
-        out.push({ pos: [sx, 0, 12 + 75 * k], axis: [0, -1, 0], d: 11,
-                   label: `前面板孔 Φ11（x=${sx}，z=${12 + 75 * k}）` });
-  } else if (code === "LP0101") {
-    // registry 局部：X=排 ±20.5（面B 宽 41.01）、Y=高 ±102.5、Z=片深 ±34.1
-    // 2×Φ11 在面B（贴前面板，孔轴=片深）：孔心 x=24.25−20.5=3.75、y=72/147−102.5
-    for (const [hy, nm] of [[-30.5, "Φ11 竖向调节孔（z=72）"], [44.5, "Φ11 螺栓孔（z=147）"]])
-      out.push({ pos: [3.75, hy, -32.4], axis: [0, 0, -1], d: 11, label: nm });
-  } else if (code === "ZP3181") {
-    // 套孔 4 行（套底+20/170/320/470 → 局部 z −225/−75/75/225），x=±30，Φ12，腹板面 y=−46
-    for (const z of [-225, -75, 75, 225])
-      for (const sx of [-30, 30])
-        out.push({ pos: [sx, -46, z], axis: [0, -1, 0], d: 12,
-                   label: `套孔 Φ12（x=${sx}，套底+${z + 245}）` });
-  } else if (code === "ZP1110") {
-    // Φ12 套孔 ×4：孔轴沿片深；registry 放置中心 = 底脚堆叠中心+24 ⇒ 孔 z 局部 = 127−124.5 / 202−124.5
-    for (const z of [2.5, 77.5])
-      for (const sx of [-30, 30])
-        out.push({ pos: [sx, 60, z], axis: [0, 1, 0], d: 12,
-                   label: `Φ12 套孔（x=${sx}，世界 z=${124.5 + z}）` });
-  } else if (code.startsWith("HB2002") && code !== "HB2002_H") {
-    // 端孔 ×2：孔轴沿排（长螺栓贯穿两斜撑端孔+柱腿）；registry X=长 ±L/2，孔距 = L−50
-    for (const ex of [-1, 1])
-      out.push({ pos: [ex * (L / 2 - 25), 0, 0], axis: [1, 0, 0], d: 10,
-                 label: `端孔 Φ10（${ex < 0 ? "低" : "高"}端，长螺栓贯穿）` });
-  }
-  // LB8020（挂片已烘焙）/ 横撑 / 垫板：无独立孔位标记
-  return out;
+  const defs = getRules().holes[code] || [];
+  return defs.map((d) => ({ ...d, boltGroup: null, headFlip: false }));
 }
 
-/** 吸附相位（世界 z ≡ phase mod 75；出自孔网相位链） */
-const SNAP_PHASE = { LP0101: 52, LB8020: 10, ZB4015: 40, ZB4016: 40,
-                     HB2002: 52, HB2002_UP: 52, HB2002_LAST: 52 };
+/** 吸附相位：model_rules.meta.snap_phase（按码推导：柱40/梁10/挂片斜撑52） */
+let SNAP_PHASE = null;
 
 /** DIY 允许的码（紧固件是附件，不进特写） */
 const DIY_OK = (code) => !/^(BOLT|WASHER|NUT)$/.test(code);
@@ -174,6 +129,7 @@ export function createDiy(core, ui) {
     if (!DIY_OK(code)) { alert("紧固件是附件，不进 DIY 特写。请选柱/梁/挂片/斜撑/底脚等结构件。"); return; }
     if (active) exit();
     await ensureRegistry();
+    SNAP_PHASE = getRules().meta.snap_phase;
     const rec = core.instances.get(code);
     const it = rec.list[instanceId];
     partCode = code; partId = instanceId;
@@ -216,7 +172,7 @@ export function createDiy(core, ui) {
     $("#diyOverlay").classList.add("open");
     $("#diyName").textContent = (CODE_NAME[code] || code) + " · #" + instanceId;
     $("#diyCode").textContent = code;
-    $("#diyMating").textContent = MATING[code] || "";
+    const R = getRules(); $("#diyMating").textContent = R.mating[code] || "";
     snapOn = SNAP_PHASE[code] !== undefined;
     renderer.domElement.style.touchAction = "none";
     $("#diyViewport").appendChild(renderer.domElement);
