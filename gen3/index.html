@@ -90,6 +90,59 @@
     padding:6px 12px;color:#9fb0c0;font-size:12px;cursor:pointer;user-select:none}
   #pivotChip:hover{border-color:#3d6ea5;color:#fff}
 
+  /* ---------- 完整控制面板图纸缩略 ---------- */
+  img.dwg{width:100%;border-radius:8px;border:1px solid #2b333c;cursor:zoom-in;margin-top:6px}
+
+  /* ---------- DIY 展板 tab ---------- */
+  #diyTabs{display:flex;gap:4px;padding:6px 10px 0;border-bottom:1px solid #232a32}
+  #diyTabs button{background:transparent;border:0;border-bottom:2px solid transparent;
+    color:#8a94a2;padding:4px 8px;cursor:pointer;font:inherit;font-size:12px}
+  #diyTabs button.on{color:#ffd76a;border-bottom-color:#ffd76a}
+  #diyRight{width:310px}
+  #diyRight .pbody{max-height:56vh}
+  .fbrow{display:flex;gap:6px;align-items:flex-start;margin:6px 0;border-bottom:1px dashed #232a32;padding-bottom:6px}
+  .fbts{color:#6f7a86;font-size:10px;white-space:nowrap}
+  .fbtxt{flex:1;color:#d8dee6;font-size:12px;white-space:pre-wrap}
+  #diyRight textarea{width:100%;min-height:64px;background:#161c23;border:1px solid #2b333c;
+    color:#e6ebf2;border-radius:6px;padding:6px 8px;font:inherit;font-size:12px;resize:vertical}
+
+  /* ---------- 实时尺寸/距离标注（对照图纸修改） ---------- */
+  #diyDims{position:absolute;left:12px;bottom:36px;z-index:52;display:none;
+    background:rgba(10,14,18,.92);border:1px solid #3d6ea5;border-radius:8px;
+    padding:8px 12px;max-width:340px}
+  .dimrow{color:#bde0ff;font-size:12px;line-height:1.7}
+  .dimrow b{color:#ffd76a}
+  #diyModify.on{background:#1f4d33 !important;border-color:#2e9e5b !important;color:#bde8cc !important}
+
+  /* ---------- 物料库抽屉 ---------- */
+  #matPanel{position:absolute;right:0;top:0;bottom:0;width:340px;z-index:40;display:none;
+    background:rgba(12,16,20,.96);border-left:1px solid #2b333c;
+    flex-direction:column}
+  #matPanel.open{display:flex}
+  #matHead{display:flex;align-items:center;gap:8px;padding:10px 12px;border-bottom:1px solid #232a32}
+  #matHead b{flex:1;color:#ffd76a}
+  #matList{flex:1;overflow:auto;padding:8px}
+  .matItem{display:flex;gap:10px;align-items:center;border:1px solid #232a32;border-radius:8px;
+    padding:6px 8px;margin:6px 0;cursor:pointer}
+  .matItem:hover{border-color:#3d6ea5;background:#141a21}
+  .matItem img{width:56px;height:56px;border-radius:6px;background:#1a2027;flex:none}
+  .matItem .mi{flex:1;min-width:0}
+  .matItem .mi b{display:block;font-size:13px;color:#e6ebf2}
+  .matItem .mi em{color:#7f8b99;font-style:normal;font-size:11px}
+  .matItem .mi .cnt{color:#8fb6d8;font-size:11px}
+  .matDetail{border-top:1px dashed #2b333c;margin-top:6px;padding-top:6px}
+  .matDetail img{width:100%;border-radius:6px;margin-top:6px}
+  .matImport{display:flex;gap:6px;margin-top:8px}
+  .matImport input{width:70px;background:#161c23;border:1px solid #2b333c;color:#e6ebf2;
+    border-radius:6px;padding:4px 8px;font:inherit}
+  .matImport button{flex:1;background:#1f3a5f;border:1px solid #3d6ea5;color:#cfe4ff;
+    border-radius:6px;padding:5px 0;cursor:pointer;font:inherit}
+  .matImport button:hover{background:#2a4d7d}
+  .matImport .grab{background:#1d252e;border:1px solid #2b333c;color:#c3cbd4;cursor:grab}
+  #btnMat{position:absolute;right:12px;top:12px;z-index:20;background:rgba(12,16,20,.88);
+    border:1px solid #2b333c;color:#c3cbd4;border-radius:8px;padding:6px 16px;cursor:pointer;font:inherit}
+  #btnMat:hover{background:#1d252e;color:#fff}
+
   #tips{position:absolute;left:12px;bottom:10px;z-index:10;color:#78828e;font-size:12px}
 </style>
 </head>
@@ -123,15 +176,25 @@
   <span id="pivotTxt">轴心 = 库区中心</span>
 </div>
 
+<button id="btnMat" title="物料库：全部模型小样/编号/详细数据/导入场景">📦 物料库</button>
+<div id="matPanel">
+  <div id="matHead"><b>物料库（订单 SC260462A0B）</b>
+    <button class="pclose" id="matClose" title="关闭">×</button></div>
+  <div id="matList">生成小样中…</div>
+</div>
+
 <div id="tips">左键单击聚焦 · 双击高亮同码 · 右键选轴心/拖动移件 · 中键平移 · 滚轮朝鼠标缩放 —— 贴图孔位处螺栓/挂齿按白名单穿模</div>
 
 
 <div id="diyOverlay">
   <div id="diyViewport"></div>
+  <div id="diyDims"></div>
   <div id="diyHint" style="position:absolute;left:50%;bottom:10px;transform:translateX(-50%);z-index:52;color:#79838f;font-size:12px">拖动构件=移动 · 左键空白=旋转视角 · 滚轮=缩放 · 点青色圆环=选孔位 · Esc=退出</div>
   <div id="diyTop">
     <b id="diyName">DIY 特写</b><em id="diyCode"></em>
     <span id="diyApplyStat"></span>
+    <button id="diyModify" title="分解为模块，手动修缮结构（实时尺寸/距离标注，孔位黑球可调）">🛠 模型修正模式</button>
+    <button id="diyConfirm" class="apply" title="只有确认过的修正才会保存并在下次进入自动应用">✓ 确认修正</button>
     <button id="diyViewFront">正视</button>
     <button id="diyViewSide">侧视</button>
     <button id="diyViewIso">轴测</button>
@@ -145,14 +208,46 @@
     <div class="pbody" id="diyXform"></div>
   </div>
   <div id="diyRight" class="panel open">
-    <div class="phead"><b>安装关系</b></div>
+    <div class="phead"><b>组件展板</b><em id="diyCode2"></em></div>
+    <div id="diyTabs">
+      <button data-tab="asm" class="on">装配</button>
+      <button data-tab="dwg">图纸</button>
+      <button data-tab="par">参数</button>
+      <button data-tab="und">我的理解</button>
+      <button data-tab="fb">反馈</button>
+    </div>
     <div class="pbody">
-      <div class="psec">装配说明（CAD 已验证）</div>
-      <div class="pnote" id="diyMating" style="margin:2px 0 8px"></div>
-      <div class="psec">邻居 ghost（真实相对位置）</div>
-      <div id="diyGhosts"></div>
-      <div class="psec">孔位（点击标记或行）</div>
-      <div id="diyHoles"></div>
+      <div id="tabAsm">
+        <div class="psec">装配说明（CAD 已验证）</div>
+        <div class="pnote" id="diyMating" style="margin:2px 0 8px"></div>
+        <div class="psec">邻居 ghost（真实相对位置）</div>
+        <div id="diyGhosts"></div>
+        <div class="psec" id="diyHolesSec">孔位（点击标记或行）</div>
+        <div id="diyHoles"></div>
+      </div>
+      <div id="tabDwg" style="display:none">
+        <img id="dwgImg" alt="官方零件图" style="width:100%;border-radius:8px;cursor:zoom-in">
+        <div class="pnote" id="dwgNone" style="display:none">（该码暂无官方图纸渲染档）</div>
+        <div class="pnote">点击图纸可在新标签页放大。图纸 = 物料 PDF（syA4_H）渲染档。</div>
+      </div>
+      <div id="tabPar" style="display:none"></div>
+      <div id="tabUnd" style="display:none">
+        <div class="psec">AI 当前对该组件的建模理解（可编辑纠正我）</div>
+        <textarea id="undText"></textarea>
+        <div style="display:flex;gap:6px;margin-top:6px">
+          <button id="undSave" class="holebtn" style="flex:1">保存理解</button>
+          <button id="undReset" class="holebtn" style="flex:1">还原为 AI 版</button>
+        </div>
+        <div class="pnote" id="undStat"></div>
+      </div>
+      <div id="tabFb" style="display:none">
+        <div class="psec">反馈栏（你写的字不会被刷新消除，辅助 AI 理解结构）</div>
+        <textarea id="fbText" placeholder="例如：挂齿应该在背板另一侧 / 孔距实际是 80 不是 75 / 这块板其实是双折臂……"></textarea>
+        <div style="display:flex;gap:6px;margin-top:6px">
+          <button id="fbAdd" class="holebtn" style="flex:1">追加反馈</button>
+        </div>
+        <div id="fbList"></div>
+      </div>
     </div>
   </div>
   <div id="diyHolePanel" class="panel open">

@@ -20,6 +20,7 @@
 import * as THREE from "three";
 import { createFloatingPanel, numberRow } from "./panels.js";
 import { CODE_NAME } from "./core.js";
+import { getRules } from "./rules.js";
 
 const $ = (s) => document.querySelector(s);
 
@@ -32,8 +33,18 @@ function setupPanels() {
   return { panelCtrl, propCtrl, hudCtrl };
 }
 
+/** 官方零件图（物料 PDF 渲染档，gen3/drawings/）—— 有图才给缩略 */
+const DRAWING = {
+  LB8020: "LB8020_SYA4_H.png",
+  HB2002: "HB2002_SYA4_H.png", HB2002_UP: "HB2002_SYA4_H.png",
+  HB2002_LAST: "HB2002_SYA4_H.png", HB2002_H: "HB2002_SYA4_H.png",
+  LP0101: "LP0101_L001_SYA4_H.png",
+  ZP1110: "ZP1110_SYA4_H.png",
+  ZP6106: "ZP6106_SYA4_H.png",
+};
+
 /* ---------------------------------------------------------- 安装入口 */
-export function installUI(core, diy) {
+export function installUI(core, diy, materials) {
   const { camera, controls, renderer } = core;
   const dom = renderer.domElement;
   const { panelCtrl, propCtrl } = setupPanels();
@@ -90,6 +101,18 @@ export function installUI(core, diy) {
   $("#pivotChip").addEventListener("click", resetPivot);
   updatePivotChip();
 
+  /* ============ 主视角记忆（2026-12-02 用户需求：点击空白回归完整主视角） ============ */
+  /** 进入特写（聚焦/DIY）前的相机位 —— 点空白即飞回这里；再次从主视角聚焦时重记 */
+  let homeView = null;
+  function saveHome() {
+    homeView = { pos: camera.position.clone(), tgt: controls.target.clone() };
+  }
+  function goHome() {
+    if (!homeView) { core.setView("all", 500); return; }
+    core.flyTo(homeView.pos, homeView.tgt, 500);
+    homeView = null;
+  }
+
   /* ============ 单击聚焦（七项-2） ============ */
   /** 按实例包围盒反算相机距离（r/tan(fov/2)×1.15），保留当前视向不翻转 */
   function focusInstance(code, instanceId) {
@@ -131,6 +154,37 @@ export function installUI(core, diy) {
       `<span>所在图层</span><b>${rec.layer}</b>` +
       `<span>全库数量</span><b>${rec.list.length.toLocaleString()}</b>`;
     body.appendChild(meta);
+    /* ---- 完整控制面板：物料数据（model_rules 单一事实源） ---- */
+    const R = getRules();
+    const bb2 = bb.getSize(new THREE.Vector3());
+    const dims = document.createElement("div");
+    dims.className = "irow";
+    dims.innerHTML =
+      `<span>外形尺寸</span><b>${bb2.x.toFixed(0)} × ${bb2.y.toFixed(0)} × ${bb2.z.toFixed(0)} mm</b>`;
+    body.appendChild(dims);
+    const holesN = (R.holes[code] || []).length;
+    if (holesN) {
+      const hr = document.createElement("div");
+      hr.className = "irow";
+      hr.innerHTML = `<span>已验证孔位</span><b>${holesN} 组（详见 DIY 特写）</b>`;
+      body.appendChild(hr);
+    }
+    if (R.mating[code]) {
+      const mt = document.createElement("div");
+      mt.className = "pnote";
+      mt.textContent = "装配：" + R.mating[code];
+      body.appendChild(mt);
+    }
+    const drawFile = DRAWING[code];
+    if (drawFile) {
+      const img = document.createElement("img");
+      img.src = "./drawings/" + drawFile;
+      img.alt = "零件图";
+      img.className = "dwg";
+      img.title = "点击放大查看官方零件图";
+      img.addEventListener("click", () => window.open(img.src, "_blank"));
+      body.appendChild(img);
+    }
     const diyBtn = document.createElement("button");
     diyBtn.className = "diybtn";
     diyBtn.textContent = "🔧 进入 DIY 特写模式";
@@ -143,6 +197,19 @@ export function installUI(core, diy) {
       : "双击 = 高亮全库同码。";
     body.appendChild(note);
     panelCtrl.show();
+  }
+
+  function focusImported(hit) {
+    const root = hit.mesh.userData.imported.root;
+    const bb = new THREE.Box3().setFromObject(root);
+    if (bb.isEmpty()) return;
+    const c = bb.getCenter(new THREE.Vector3());
+    const size = bb.getSize(new THREE.Vector3());
+    const r = Math.max(size.length() / 2, 300);
+    const fov = camera.fov * Math.PI / 180;
+    const d = (r / Math.tan(fov / 2)) * 1.3;
+    const dir = camera.position.clone().sub(controls.target).normalize();
+    core.flyTo(c.clone().add(dir.multiplyScalar(d)), c, 420);
   }
 
   /* ============ 属性面板（坐标精确摆放 / 地面参数，七项-5/6） ============ */
@@ -161,6 +228,36 @@ export function installUI(core, diy) {
     $("#ppName").textContent =
       o.kind === "ground" ? "水泥地坪" : (CODE_NAME[o.code] || o.code);
     $("#ppCode").textContent = o.kind === "ground" ? "SITE" : o.code;
+
+    if (o.kind === "imported") {
+      /* ---- 导入物料包：移除 / 90° 旋转 ---- */
+      body.innerHTML = "";
+      const sec = document.createElement("div");
+      sec.className = "psec";
+      sec.textContent = "导入物料（" + (CODE_NAME[o.code] || o.code) + "）";
+      body.appendChild(sec);
+      const rot = document.createElement("button");
+      rot.className = "holebtn"; rot.textContent = "↻ 90° 旋转";
+      rot.addEventListener("click", () => {
+        const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), Math.PI / 2);
+        o.root.quaternion.premultiply(q);
+      });
+      body.appendChild(rot);
+      const del = document.createElement("button");
+      del.className = "holebtn"; del.textContent = "✕ 移除（Delete 键同效）";
+      del.style.marginTop = "6px";
+      del.addEventListener("click", () => {
+        materials.remove(o.root);
+        clearSelection();
+      });
+      body.appendChild(del);
+      const note = document.createElement("div");
+      note.className = "pnote";
+      note.textContent = "按住右键拖动可整体移动该包/托盘；物料库（📦）可再次导入。";
+      body.appendChild(note);
+      propCtrl.show();
+      return;
+    }
 
     if (o.kind === "ground") {
       /* ---- 地面参数：长宽 / 90° 旋转 / 颜色（与 gen2 同一套） ---- */
@@ -247,6 +344,13 @@ export function installUI(core, diy) {
     selected = { kind: "comp", code: hit.code, instanceId: hit.instanceId, mesh: hit.mesh };
     openPropPanel();
   }
+  /* ---- 导入物（物料库拖入的包/托盘）选中 ---- */
+  function selectImported(hit) {
+    const info = hit.mesh.userData.imported;
+    selected = { kind: "imported", root: info.root, code: info.code };
+    openPropPanel();
+  }
+  const isImported = (mesh) => !!(mesh && mesh.userData && mesh.userData.imported);
   function selectGround() {
     selected = { kind: "ground" };
     openPropPanel();
@@ -260,16 +364,31 @@ export function installUI(core, diy) {
 
   /* ============ 拾取响应（R-14：命中判定 pickAt 在 core，这里只做状态响应） ============ */
   function onSinglePick(hit) {
-    if (!hit) { clearSelection(); $("#stat") && ($("#stat").textContent = ""); return; }
+    if (!hit) {
+      /* 【2026-12-02 用户需求】点击空白 = 回归完整主视角（特写前自动记忆的位置） */
+      clearSelection();
+      goHome();
+      return;
+    }
     if (hit.type === "ground") { selectGround(); return; }
-    /* 单击构件 → 瞬间拉近看细节 + 详情面板（不画来路，双击才高亮同码） */
+    if (isImported(hit.mesh)) {
+      /* 导入物料包：聚焦 + 属性面板（移除/旋转），不进 DIY */
+      if (!homeView) saveHome();
+      selectImported(hit);
+      focusImported(hit);
+      return;
+    }
+    /* 单击构件 → 瞬间拉近看细节 + 详情面板（不画来路，双击才高亮同码）。
+       首次从主视角聚焦时记下 home —— 之后点空白就能回得来 */
+    if (!homeView) saveHome();
     focusInstance(hit.code, hit.instanceId);
     openInfoPanel(hit.code, hit.instanceId, false);
   }
 
   function onDoublePick(hit) {
     if (!hit || hit.type !== "comp") return;
-    /* 双击 → 高亮同码全库实例（金色）+ 详情面板补同码信息 */
+    /* 【2026-12-02 用户需求】双击结构 = 完整控制面板（同码高亮 + 物料数据 +
+       孔位表 + 装配说明 + 图纸缩略 + DIY 入口） */
     core.highlightCode(hit.code);
     openInfoPanel(hit.code, hit.instanceId, true);
   }
@@ -294,7 +413,26 @@ export function installUI(core, diy) {
     /* 【★ 2026-12-02 DIY 模式】右键点构件 = 进入独立特写 DIY 场景（用户需求原话）。
        自由摆弄/孔位/螺栓开关/安装关系都在特写场景内完成（见 diy.js）；
        右键空白仍是轴心复位。 */
+    if (isImported(hit.mesh)) {
+      /* 导入物：右键 = 选中 + 水平面拖动（移动整包/托盘） */
+      selectImported(hit);
+      const root = hit.mesh.userData.imported.root;
+      const bb = new THREE.Box3().setFromObject(root);
+      const c = bb.getCenter(new THREE.Vector3());
+      const dragPlane = new THREE.Plane(new THREE.Vector3(0, 0, 1), -c.z);
+      const p0 = new THREE.Vector3();
+      const ray = new THREE.Raycaster();
+      const nd = new THREE.Vector2(
+        ((e.clientX - dom.getBoundingClientRect().left) / dom.clientWidth) * 2 - 1,
+        -((e.clientY - dom.getBoundingClientRect().top) / dom.clientHeight) * 2 + 1);
+      ray.setFromCamera(nd, camera);
+      if (!ray.ray.intersectPlane(dragPlane, p0)) return;
+      _rightState = { imported: { root, startPos: root.position.clone() },
+        plane: dragPlane, startPoint: p0.clone(), moved: false };
+      return;
+    }
     if (hit.type === "comp") {
+      if (!homeView) saveHome();          // 进 DIY 前记住主视角，退出后点空白可回
       clearSelection();
       diy.enter(hit.code, hit.instanceId);
       _rightState = null;
@@ -324,6 +462,11 @@ export function installUI(core, diy) {
   }
 
   function onRightUp() {
+    if (_rightState && _rightState.moved && _rightState.imported) {
+      openPropPanel();
+      _rightState = null;
+      return;
+    }
     if (_rightState && _rightState.moved && _rightState.hit.type === "comp") {
       /* 松手后才允许轴心跟随（拖动期间相机锁死 —— R-15 铁律②） */
       followPivot();
@@ -336,6 +479,22 @@ export function installUI(core, diy) {
   dom.addEventListener("pointermove", (e) => {
     if (!_rightState || e.buttons === 0) return;
     const st = _rightState;
+    if (st.imported) {
+      /* 导入物整体拖动（R-15：固定平面 + 绝对平移） */
+      const rect = dom.getBoundingClientRect();
+      const nd = new THREE.Vector2(
+        ((e.clientX - rect.left) / rect.width) * 2 - 1,
+        -((e.clientY - rect.top) / rect.height) * 2 + 1);
+      const ray = new THREE.Raycaster();
+      ray.setFromCamera(nd, camera);
+      const p = new THREE.Vector3();
+      if (!ray.ray.intersectPlane(st.plane, p)) return;
+      const delta = p.clone().sub(st.startPoint);
+      if (delta.lengthSq() < 0.01) return;
+      st.moved = true;
+      st.imported.root.position.copy(st.imported.startPos).add(delta);
+      return;
+    }
     if (st.hit.type !== "comp") return;
     const rect = dom.getBoundingClientRect();
     const nd = new THREE.Vector2(
@@ -383,11 +542,18 @@ export function installUI(core, diy) {
     else onSinglePick(hit);
   });
 
+  addEventListener("keydown", (e) => {
+    if (e.key === "Delete" && selected && selected.kind === "imported") {
+      materials.remove(selected.root);
+      clearSelection();
+    }
+  });
+
   /* 屏蔽浏览器右键菜单（右键已用于业务） */
   dom.addEventListener("contextmenu", (e) => e.preventDefault());
 
   /* ============ 工具栏 3 按钮（R-21 原则：一键生成是主页面，工具栏不喧宾夺主） ============ */
-  $("#btnAll").onclick = () => core.setView("all");
+  $("#btnAll").onclick = () => { core.setView("all"); homeView = null; };
   $("#btnTop").onclick = () => core.setView("top");
   $("#btnFront").onclick = () => core.setView("frame");
 

@@ -7,6 +7,7 @@
 import { createCore } from "./core.js";
 import { installUI } from "./ui.js";
 import { createDiy } from "./diy.js";
+import { createMaterials } from "./materials.js";
 
 async function main() {
   const core = createCore(document.getElementById("gl"));
@@ -39,10 +40,12 @@ async function main() {
   core.resize();
   addEventListener("resize", () => core.resize());
 
-  /* 七项交互 + DIY 特写模式 */
+  /* 七项交互 + DIY 特写模式 + 物料库面板 */
   const diy = createDiy(core);
-  installUI(core, diy);
+  const materials = createMaterials(core, diy);
+  installUI(core, diy, materials);
   window.__diy = diy;
+  window.__materials = materials;
 }
 
 main().catch((e) => {
