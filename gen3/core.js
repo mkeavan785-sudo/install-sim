@@ -25,6 +25,8 @@ import { loadRules, getRules } from "./rules.js";
 import {
   buildColumn, buildBrace, buildBeamBody, buildBracket,
   buildBolt, buildWasher, buildNut, buildSimpleBox,
+  buildHexBolt, buildFlangeNut, buildPlainWasher, buildSpringWasher,
+  buildHexNut1, buildAnchorChem, buildBraceWasher,
 } from "./parts.js";
 import {
   columnFaceTexture, columnLegTexture, bracketFaceTexture, beamTeethTexture,
@@ -40,7 +42,11 @@ export const CODE_NAME = {
   ZP3181: "对接外套", ZP5010: "垫板", ZP6106: "柱顶件",
   HB2002: "斜撑", HB2002_UP: "斜撑(上段)", HB2002_LAST: "斜撑(末段)", HB2002_H: "横撑",
   LB8020: "承载横梁(LB8007抱合梁)", LP0101: "挂片(重型)",
-  BOLT: "六角螺栓 M10", WASHER: "平垫圈", NUT: "六角螺母",
+  BOLT: "六角螺栓 M10×25", WASHER: "平垫圈 M10", NUT: "法兰螺母 M10",
+  BOLT_L: "长螺栓 M10×60(斜撑贯穿)", BOLT_M12: "六角螺栓 M12×40",
+  WASHER_M12: "平垫圈 M12", NUT_M12: "法兰螺母 M12",
+  SPRING_W10: "弹簧垫圈 M10", HP1002: "斜撑大垫圈 Φ42×Φ11",
+  ANCHOR_M16: "化学锚栓 M16×250(埋130)",
 };
 
 /** 文字精灵（地坪长宽尺寸标注；移植 frame_stage.makeTextSprite） */
@@ -281,16 +287,30 @@ export function createCore(container) {
       mats = matsCache.get("mats:LP0101") ||
         matsCache.set("mats:LP0101", [mat(DIMS.color.BRACKET), std(bracketFaceTexture())])
           .get("mats:LP0101");
-    } else if (code === "BOLT" || code === "WASHER" || code === "NUT") {
+    } else if (/^(BOLT|WASHER|NUT|SPRING|HP1002|ANCHOR_M16)/.test(code)) {
+      /* 【2026-12-02 紧固件族】GB 低模 + 螺纹贴图（用户指令）——尺寸全部来自
+       *   model_rules.fastener（spec_catalog 单一事实源）。
+       *   ★ mats 可能是数组（螺栓=钢+螺纹贴图）：参数化几何自带正确 groups，
+       *     数组材质安全（"无 groups + 数组材质"的坑只影响 CAD registry 网格）。 */
+      const F = getRules().fastener;
       const gk = "fx:" + code;
       if (!geoCache.has(gk)) {
-        geoCache.set(gk, code === "BOLT" ? buildBolt() : code === "WASHER" ? buildWasher() : buildNut());
+        let res;
+        if (code === "BOLT") res = buildHexBolt(F.gb[10], 10, 25);
+        else if (code === "BOLT_L") res = buildHexBolt(F.gb[10], 10, 60);
+        else if (code === "BOLT_M12") res = buildHexBolt(F.gb[12], 12, 40);
+        else if (code === "WASHER") res = buildPlainWasher(F.washer[10]);
+        else if (code === "WASHER_M12") res = buildPlainWasher(F.washer[12]);
+        else if (code === "SPRING_W10") res = buildSpringWasher(F.spring[10]);
+        else if (code === "NUT") res = buildFlangeNut(F.gb[10], 10);
+        else if (code === "NUT_M12") res = buildFlangeNut(F.gb[12], 12);
+        else if (code === "HP1002") res = buildBraceWasher();
+        else if (code === "ANCHOR_M16")
+          res = buildAnchorChem(F.gb[16], 16, 250, F.usage.anchor.embed, F.washer[16]);
+        geoCache.set(gk, res);
       }
-      geo = geoCache.get(gk);
-      /* ★ 必须单材质：buildBolt 合并几何带 6 个 groups，数组材质按 groups 取
-         material[groupIndex] → 越界 undefined → checkIntersection 读 .side 崩 */
-      mats = matsCache.get("mats:FX") ||
-        matsCache.set("mats:FX", mat(DIMS.color.BOLT)).get("mats:FX");
+      const res = geoCache.get(gk);
+      return { geo: res.geo, mats: res.mats };
     } else {
       const gk = "box:" + code;
       if (!geoCache.has(gk)) geoCache.set(gk, buildSimpleBox(code));
@@ -341,6 +361,17 @@ export function createCore(container) {
           col.y + (isFront ? pr.dy_front : pr.dy_back),
           (st.z0 + st.z1) / 2 + (pr.dz || 0),
           0, 0, isFront ? pr.rz_front : pr.rz_back);
+        if (st.code === "ZP1110") {
+          /* 【★ 化学锚栓 M16×250】4-Φ20 地脚孔只装腹板侧 2 根（开口侧 x=±80 备用空孔，
+           *   gen2 frame_stage L1420 注释铁证）；埋入 130、钻孔 Φ18；
+           *   z=-5：锚杆埋入段世界 -130..0（地面 z=0），露出段穿底板(16)+平垫+法兰螺母
+           *   （烘焙在 buildAnchorChem 几何内）。局部地脚孔 y=-30，front 柱 rz=180 翻为 +30。 */
+          const A = R.fastener.usage.anchor;
+          const footY = col.y + (isFront ? pr.dy_front : pr.dy_back);
+          const ady = isFront ? -A.dy_local : A.dy_local;
+          for (const ax of [-A.x, A.x])
+            put("ANCHOR_M16", "fastener", col.x + ax, footY + ady, A.world_z);
+        }
       }
     }
 
@@ -391,8 +422,10 @@ export function createCore(container) {
           if (seen.has(key)) continue;
           seen.add(key);
           const lb = getRules().place.brace.long_bolt;              // ★ 规则化
-          put("BOLT", "fastener", br.x, ey, ez, 0, 90, 0);          // 轴沿排 X
-          put("WASHER", "fastener", br.x + lb.washer_off, ey, ez, 0, 90, 0);
+          /* 【2026-12-02 紧固件族】长螺栓 M10×60 贯穿 + HP1002 大垫圈 Φ42×Φ11×25
+             （垫斜撑端孔与柱腿孔，CAD 实据）+ 法兰螺母 */
+          put("BOLT_L", "fastener", br.x, ey, ez, 0, 90, 0);        // 轴沿排 X
+          put("HP1002", "fastener", br.x + lb.washer_off, ey, ez, 0, 90, 0);
           put("NUT", "fastener", br.x + lb.nut_off, ey, ez, 0, 90, 0);
         }
       }
@@ -480,8 +513,20 @@ export function createCore(container) {
             seen2.add(br.x + ":" + Math.round(br.y + sg * ud * C2 * hf) + ":" + Math.round(br.z + sg * S2 * hf));
         }
         return seen2.size; })();
-      if (bolts.list.length !== nBeamBolts + nBraceHoles)
-        warn.push(`螺栓数 ${bolts.list.length} ≠ 梁 ${nBeamBolts} + 斜撑孔 ${nBraceHoles}`);
+      /* 分码计数（2026-12-02 紧固件族）：BOLT=梁螺栓 / BOLT_L=斜撑长螺栓 */
+      if (bolts.list.length !== nBeamBolts)
+        warn.push(`梁螺栓(BOLT) ${bolts.list.length} ≠ ${nBeamBolts}`);
+      const nBL = instances.get("BOLT_L").list.length;
+      if (nBL !== nBraceHoles)
+        warn.push(`斜撑长螺栓(BOLT_L) ${nBL} ≠ 端孔 ${nBraceHoles}`);
+      /* 化学锚栓：每柱底脚 2 根（720 柱 → 1440） */
+      const nAnchor = instances.get("ANCHOR_M16").list.length;
+      const nCols = wh.columns.length;
+      if (nAnchor !== 2 * nCols)
+        warn.push(`化学锚栓 ${nAnchor} ≠ 2×柱数 ${2 * nCols}`);
+      const nHP = instances.get("HP1002").list.length;
+      if (nHP !== nBraceHoles)
+        warn.push(`HP1002 大垫圈 ${nHP} ≠ 斜撑端孔 ${nBraceHoles}`);
       for (const b2 of bolts.list)
         if (Math.abs(((b2.z % 75) + 75) % 75 - 52) > 0.6)
           { warn.push(`螺栓 z=${b2.z} 相位 ≠ 52(mod75)`); break; }
@@ -494,7 +539,7 @@ export function createCore(container) {
       const bN = wh.braces.filter(b3 => b3.side === "B" && b3.deg !== 0).length;
       if (Math.abs(fN - bN) > 720) warn.push("斜撑 F/B 不平衡");
       if (warn.length) console.warn("★ 模型验收器警告：\n- " + warn.join("\n- "));
-      else console.log("★ 模型验收器：关键事实全部通过（螺栓33600/相位52/柱底40/顶板上表面21500）");
+      else console.log("★ 模型验收器：关键事实全部通过（梁螺栓33600/斜撑长螺栓/化锚1440/HP1002/相位52/柱底40/顶板上表面21500）");
     }
 
     onProgress(100, "就绪");

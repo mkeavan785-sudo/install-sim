@@ -27,7 +27,8 @@ const $ = (s) => document.querySelector(s);
 const CATALOG = [
   "ZP5010", "ZP1110", "ZP3181", "ZB4015", "ZB4016", "ZP6106",
   "HB2002", "HB2002_UP", "HB2002_LAST", "HB2002_H", "LB8020",
-  "BOLT", "WASHER", "NUT",
+  "ANCHOR_M16", "HP1002",
+  "BOLT", "BOLT_L", "BOLT_M12", "WASHER", "WASHER_M12", "SPRING_W10", "NUT", "NUT_M12",
 ];
 
 /** 大件 = 打包堆叠（立柱段/梁/斜撑）；其余 = 托盘小件 */
@@ -105,7 +106,9 @@ export function createMaterials(core, diy) {
   /* ---- 导入摆放 ---- */
   const impColor = (code) =>
     /^ZB/.test(code) ? 0x4a7fb5 : code === "LB8020" ? 0xd88a3a :
-    code.startsWith("HB") ? 0x5a9e8f : /^ZP/.test(code) ? 0x8a9098 : 0x9aa0a8;
+    code.startsWith("HB") ? 0x5a9e8f : /^ZP/.test(code) ? 0x8a9098 :
+    /ANCHOR/.test(code) ? 0x7a8694 : /HP1002|WASHER|SPRING/.test(code) ? 0x8a929a :
+    0x9aa0a8;
   let stageXCursor = null;               // 摆放游标（沿场地后缘排布）
 
   function nextStageSpot(width) {

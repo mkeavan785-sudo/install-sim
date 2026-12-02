@@ -27,7 +27,10 @@
 import * as THREE from "three";
 import { OrbitControls } from "../vendor/OrbitControls.js";
 import { DIMS } from "./spec.js";
-import { buildBolt, buildWasher, buildNut } from "./parts.js";
+import {
+  buildHexBolt, buildFlangeNut, buildPlainWasher,
+  buildSpringWasher, buildAnchorChem,
+} from "./parts.js";
 import { CODE_NAME } from "./core.js";
 import { getRules } from "./rules.js";
 import { decompDefs, hasDecomp, drawingOf } from "./modules.js";
@@ -594,22 +597,47 @@ export function createDiy(core, ui) {
     });
   }
 
+  /** 孔径 → 紧固件配套（GB 低模 + 螺纹贴图；Φ11→M10 / Φ12→M12 / Φ18+→化学锚栓） */
+  function fastenerSet(d) {
+    const F = getRules().fastener;
+    if (d >= 18)
+      return [buildAnchorChem(F.gb[16], 16, 250, F.usage.anchor.embed, F.washer[16])];
+    if (d >= 12)
+      return [buildHexBolt(F.gb[12], 12, 40), buildPlainWasher(F.washer[12]),
+              buildSpringWasher(F.spring[12] || F.spring[10]), buildFlangeNut(F.gb[12], 12)];
+    return [buildHexBolt(F.gb[10], 10, 25), buildPlainWasher(F.washer[10]),
+            buildSpringWasher(F.spring[10]), buildFlangeNut(F.gb[10], 10)];
+  }
   function toggleBolt(i) {
     const h = holeMarkers[i];
     if (h.boltGroup) { part.remove(h.boltGroup); h.boltGroup = null; return; }
     const grp = new THREE.Group();
     const a = new THREE.Vector3(...h.def.axis).normalize().multiplyScalar(h.headFlip ? -1 : 1);
     const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), a);
-    const scale = h.def.d >= 12 ? 1.2 : 1;
-    const mk = (geo, off) => {
-      const m = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ color: 0x8a9098 }));
-      m.quaternion.copy(q); m.scale.setScalar(scale);
-      m.position.set(...h.def.pos).addScaledVector(a, off);
-      return m;
-    };
-    grp.add(mk(buildBolt(), 8));
-    grp.add(mk(buildWasher(), 3));
-    grp.add(mk(buildNut(), -12));
+    /* 沿孔轴依次排布：头 → 杆穿板 → 平垫/弹垫 → 法兰螺母（化锚=一体几何） */
+    const set = fastenerSet(h.def.d);
+    let off;
+    if (set.length === 1) {
+      const r = set[0];
+      const m = new THREE.Mesh(r.geo, r.mats);
+      m.quaternion.copy(q);
+      m.position.set(...h.def.pos);
+      grp.add(m);
+    } else {
+      const [bolt, washer, spring, nut] = set;
+      const mk = (res, o) => {
+        const m = new THREE.Mesh(res.geo, res.mats);
+        m.quaternion.copy(q);
+        m.position.set(...h.def.pos).addScaledVector(a, o);
+        grp.add(m);
+        return m;
+      };
+      const plateT = 3.25 + 3.8;               // 背板+齿厚（示意夹层）
+      mk(bolt, plateT / 2 + 8);                // 头在外侧
+      mk(washer, plateT / 2 + 3);              // 平垫贴头
+      mk(spring, -plateT / 2 - 2);             // 弹垫在内侧（螺母下）
+      mk(nut, -plateT / 2 - 8);                // 法兰螺母
+    }
     part.add(grp);
     h.boltGroup = grp;
   }

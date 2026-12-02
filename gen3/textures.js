@@ -131,3 +131,40 @@ export function beamTeethTexture() {
   tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
   return tex;
 }
+
+/** 螺纹贴图（2026-12-02 用户指令：巧妙用贴图避开螺旋牙型面数爆炸）。
+ *  斜条纹 ≈ 螺旋牙型外观；repeat = 周向圈数 × 轴向圈数（按螺距 P）。
+ *  出处：GB/T 5783 全螺纹螺栓外观；真牙型留待高模轮次（fastener_gb.py 同一简化决策）。 */
+export function threadTexture(color = "#b7bdc4", dark = "#565d64") {
+  const cv = document.createElement("canvas");
+  cv.width = 64; cv.height = 64;
+  const g = cv.getContext("2d");
+  g.fillStyle = color; g.fillRect(0, 0, 64, 64);
+  g.strokeStyle = dark; g.lineWidth = 6;
+  for (let y = -64; y < 130; y += 16) {
+    g.beginPath(); g.moveTo(-8, y); g.lineTo(72, y + 26); g.stroke();
+  }
+  const tex = new THREE.CanvasTexture(cv);
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.anisotropy = 4;
+  return tex;
+}
+
+/** 端盖孔洞贴图（2026-12-02 用户思路延伸：贴图避面数的极致用法）——
+ *  圆柱端盖上画"中心黑圆"= 通孔错觉，面数零成本（真实通孔只在 DIY 全精度需要）。
+ *  CylinderGeometry 端盖 UV = 单位圆内接于 UV [0,1]²，黑圆半径 = holeD/outerD × 0.5。 */
+export function capHoleTexture(outerD, holeD, color = "#9aa2ab", dark = "#14161a") {
+  const cv = document.createElement("canvas");
+  cv.width = 128; cv.height = 128;
+  const g = cv.getContext("2d");
+  g.fillStyle = color; g.fillRect(0, 0, 128, 128);
+  const r = (holeD / outerD) * 64;
+  g.fillStyle = dark;
+  g.beginPath(); g.arc(64, 64, r, 0, Math.PI * 2); g.fill();
+  /* 孔口倒角环（亮一圈，似真实垫圈倒角） */
+  g.strokeStyle = "#c9ced4"; g.lineWidth = 3;
+  g.beginPath(); g.arc(64, 64, r + 2, 0, Math.PI * 2); g.stroke();
+  const tex = new THREE.CanvasTexture(cv);
+  tex.anisotropy = 4;
+  return tex;
+}

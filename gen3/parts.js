@@ -10,6 +10,7 @@
  * ==========================================================================*/
 import * as THREE from "three";
 import { DIMS, omegaSection, cLipSection, beamSection } from "./spec.js";
+import { threadTexture, capHoleTexture } from "./textures.js";
 
 /** 多边形 → THREE.Shape（自动闭合） */
 function shapeOf(pts) {
@@ -217,32 +218,237 @@ function bracketBox(wx, hy, dz) {
   return g;
 }
 
-/** 螺栓低模：六角头 + 杆（~44 面），轴沿 +Z。 */
+/* ============================================================================
+ * GB 标准紧固件族（2026-12-02 用户指令：化锚螺栓 + 各类螺丝螺母全款建模，
+ *   螺纹用贴图避开螺旋牙型面数爆炸；造型/比例/尺寸按 fastener_gb.py 的国标表）。
+ *   · 尺寸来源：model_rules.fastener.gb / washer / spring（spec_catalog 单一事实源）
+ *   · 轴向约定：一律沿 +Z、头/法兰在 z 正端（与 gen2 anchor_chem 同约定）
+ *   · 通孔：ExtrudeGeometry hole（真通孔，面数 ~60，比布尔便宜两个量级）
+ * ==========================================================================*/
+
+const STEEL = 0x9aa2ab;      // 镀锌钢本色
+const STEEL_DARK = 0x6f757c; // 螺母/头部略深（区分件类）
+
+/** 六角棱柱（对边 s、高 h、可选中心通孔 d）——ExtrudeGeometry，沿 +Z。 */
+function hexGeo(s, h, holeD = 0) {
+  const R = s / Math.sqrt(3);                       // 外接圆半径 = (s/2)/cos30°
+  const sh = new THREE.Shape();
+  for (let k = 0; k < 6; k++) {
+    const a = (Math.PI / 3) * k;
+    const x = R * Math.cos(a), y = R * Math.sin(a);
+    k === 0 ? sh.moveTo(x, y) : sh.lineTo(x, y);
+  }
+  sh.closePath();
+  if (holeD > 0) {
+    const hole = new THREE.Path();
+    hole.absarc(0, 0, holeD / 2, 0, Math.PI * 2, true);
+    sh.holes.push(hole);
+  }
+  return new THREE.ExtrudeGeometry(sh, { depth: h, bevelEnabled: false, curveSegments: 10 });
+}
+
+/** 圆形垫圈环（外径 d2、孔 d1、厚 h）——ExtrudeGeometry。 */
+function ringGeo(d2, d1, h) {
+  const sh = new THREE.Shape();
+  sh.absarc(0, 0, d2 / 2, 0, Math.PI * 2, false);
+  const hole = new THREE.Path();
+  hole.absarc(0, 0, d1 / 2, 0, Math.PI * 2, true);
+  sh.holes.push(hole);
+  return new THREE.ExtrudeGeometry(sh, { depth: h, bevelEnabled: false, curveSegments: 10 });
+}
+
+/** 弹簧垫圈（GB/T 93 开口斜切环：切 28° 楔形扇区，螺旋升角不建——fastener_gb 同决策）。 */
+function springGeo(d2, d1, h) {
+  const th = Math.PI * 2 - (28 * Math.PI) / 180;
+  const sh = new THREE.Shape();
+  sh.absarc(0, 0, d2 / 2, 0, th, false);
+  sh.lineTo((d1 / 2) * Math.cos(th), (d1 / 2) * Math.sin(th));
+  sh.absarc(0, 0, d1 / 2, th, 0, true);
+  sh.closePath();
+  return new THREE.ExtrudeGeometry(sh, { depth: h, bevelEnabled: false, curveSegments: 10 });
+}
+
+/** GB/T 5783 六角头螺栓 M{d}×{L}。头 z 0..k，全螺纹杆 z −L..0（螺纹=贴图）。
+ *  返回 { geo, mats }：mats=[钢, 螺纹贴图]。 */
+export function buildHexBolt(gb, d, L) {
+  const head = hexGeo(gb.s, gb.k);
+  tagMaterial(head, 0);
+  const shank = new THREE.CylinderGeometry(d / 2, d / 2, L, 8, 1);   // 8 段：贴图螺纹补观感
+  shank.rotateX(Math.PI / 2);                       // 轴 Y→Z
+  shank.translate(0, 0, -L / 2);
+  tagMaterial(shank, 1);
+  const tex = threadTexture();
+  tex.repeat.set(Math.max(1, Math.round((Math.PI * d) / gb.P)),   // 周向圈数
+                 Math.max(1, Math.round(L / gb.P)));              // 轴向圈数
+  const g = mergeGeoms([head, shank]);
+  return { geo: g, mats: [
+    new THREE.MeshLambertMaterial({ color: STEEL_DARK }),
+    new THREE.MeshLambertMaterial({ color: 0xffffff, map: tex }),
+  ] };
+}
+
+/** 非索引几何合并（保留**全部** groups —— mergeGeoms 只取 groups[0]，圆柱三段材质不够用）。 */
+function mergeAll(list) {
+  let vcount = 0;
+  const prepd = list.map((g) => {
+    const ng = g.index ? g.toNonIndexed() : g;
+    vcount += ng.attributes.position.count;
+    return ng;
+  });
+  const pos = new Float32Array(vcount * 3), nor = new Float32Array(vcount * 3);
+  const uv = new Float32Array(vcount * 2);
+  const out = new THREE.BufferGeometry();
+  let o = 0;
+  for (const g of prepd) {
+    const n = g.attributes.position.count;
+    pos.set(g.attributes.position.array, o * 3);
+    nor.set(g.attributes.normal.array, o * 3);
+    if (g.attributes.uv) uv.set(g.attributes.uv.array, o * 2);
+    for (const gr of g.groups) out.addGroup(gr.start + o, gr.count, gr.materialIndex);
+    o += n;
+  }
+  out.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+  out.setAttribute("normal", new THREE.BufferAttribute(nor, 3));
+  if (uv.some((v) => v !== 0)) out.setAttribute("uv", new THREE.BufferAttribute(uv, 2));
+  return out;
+}
+
+/** 非索引圆柱的三段 groups（side/top/bottom 顶点数 = seg×6 / seg×3 / seg×3）。 */
+function cylGroups(geo, seg, idx) {
+  geo.clearGroups();
+  const s = seg * 6, cap = seg * 3;
+  geo.addGroup(0, s, idx[0]);
+  geo.addGroup(s, cap, idx[1]);
+  geo.addGroup(s + cap, cap, idx[2]);
+}
+
+/** GB/T 6177.1 六角法兰面螺母 M{d}。法兰 z 0..f，六角体 f..m。
+ *  ★ 整库版：两圆柱叠加（mergeAll 保留 6 groups）——顶面/底面 = 孔洞贴图（通孔错觉），
+ *    ~56 tris（Extrude 版 276 tris）。DIY/高模轮次用 Extrude 真孔版。 */
+export function buildFlangeNut(gb, d) {
+  const R = gb.s / Math.sqrt(3);
+  const fl = new THREE.CylinderGeometry(gb.dc / 2, gb.dc / 2, gb.f, 8).toNonIndexed();
+  fl.rotateX(Math.PI / 2);                            // ★ 轴 Y→Z
+  fl.translate(0, 0, gb.f / 2);                       // z 0..f
+  cylGroups(fl, 8, [0, 0, 2]);                        // side钢 / top钢(被hex盖) / bottom孔洞
+  const hx = new THREE.CylinderGeometry(R, R, gb.m - gb.f, 6).toNonIndexed();
+  hx.rotateX(Math.PI / 2);                            // ★ 轴 Y→Z
+  hx.translate(0, 0, gb.f + (gb.m - gb.f) / 2);       // z f..m
+  cylGroups(hx, 6, [0, 1, 0]);                        // side钢 / top孔洞(可视) / bottom钢(被盖)
+  const capTop = capHoleTexture(gb.dc, d);
+  const capBot = capHoleTexture(gb.dc, d);
+  return { geo: mergeAll([fl, hx]), mats: [
+    new THREE.MeshLambertMaterial({ color: STEEL }),
+    new THREE.MeshLambertMaterial({ color: 0xffffff, map: capTop }),
+    new THREE.MeshLambertMaterial({ color: 0xffffff, map: capBot }),
+  ] };
+}
+
+/** GB/T 6170 1型六角螺母（CAD 组合"平垫+弹垫+1型螺母"实据）。m：M10 8.4 / M12 10.8。
+ *  整库版 = 六段圆柱 + 端盖孔洞贴图。 */
+export function buildHexNut1(gb, d) {
+  const m1 = { 10: 8.4, 12: 10.8, 16: 13.0 }[d] || Math.round(d * 0.8 * 10) / 10;
+  const g = new THREE.CylinderGeometry(gb.s / Math.sqrt(3), gb.s / Math.sqrt(3), m1, 6);
+  g.rotateX(Math.PI / 2);                         // ★ 轴 Y→Z
+  const cap = capHoleTexture(gb.s, d);
+  return { geo: g, mats: [
+    new THREE.MeshLambertMaterial({ color: STEEL }),
+    new THREE.MeshLambertMaterial({ color: 0xffffff, map: cap }),
+    new THREE.MeshLambertMaterial({ color: 0xffffff, map: cap }),
+  ] };
+}
+
+/** GB/T 97.1 平垫圈（w = [d1, d2, h]）。★ 整库版：圆柱 + 端盖孔洞贴图（零面数通孔）；
+ *  真通孔几何只在 DIY/高模轮次需要。8 段 32 tris（Extrude 版 168 tris）。 */
+export function buildPlainWasher(w) {
+  const g = new THREE.CylinderGeometry(w[1] / 2, w[1] / 2, w[2], 8);
+  g.rotateX(Math.PI / 2);                         // ★ 轴 Y→Z（漏转=垫圈躺倒）
+  const cap = capHoleTexture(w[1], w[0]);
+  return { geo: g, mats: [
+    new THREE.MeshLambertMaterial({ color: STEEL }),
+    new THREE.MeshLambertMaterial({ color: 0xffffff, map: cap }),
+    new THREE.MeshLambertMaterial({ color: 0xffffff, map: cap }),
+  ] };
+}
+
+/** GB/T 93 弹簧垫圈（w = [d1, d2, h]）。开口方向 = +X（示意）。 */
+export function buildSpringWasher(w) {
+  const g = springGeo(w[1], w[0], w[2]);
+  tagMaterial(g, 0);
+  return { geo: g, mats: [new THREE.MeshLambertMaterial({ color: 0x4a5560 })] };
+}
+
+/** HP1002 横斜撑垫圈 Φ42×Φ11×25（厚壁定位垫圈，整库版=圆柱+孔洞贴图端盖）。 */
+export function buildBraceWasher() {
+  const g = new THREE.CylinderGeometry(21.0, 21.0, 25.0, 8);
+  g.rotateX(Math.PI / 2);                         // ★ 轴 Y→Z
+  const cap = capHoleTexture(42.0, 11.0, "#7c848c");
+  return { geo: g, mats: [
+    new THREE.MeshLambertMaterial({ color: 0x7c848c }),
+    new THREE.MeshLambertMaterial({ color: 0xffffff, map: cap }),
+    new THREE.MeshLambertMaterial({ color: 0xffffff, map: cap }),
+  ] };
+}
+
+/** 化学锚栓 M{d}×{L}（柱底脚/地轨锚固——BOM M16×250 含弹垫螺母，埋入 130、钻孔 Φ18）。
+ *  结构（fastener_gb.anchor_chem 同款）：螺杆(螺纹贴图) + 药剂管(半透明,埋入段) +
+ *  平垫 + 法兰螺母（露出段自下而上 = 底板16 + 平垫 + 螺母，烘焙一体）。
+ *  螺杆 z 0..L；埋入段 z 0..embed。返回 { geo, mats }。 */
+export function buildAnchorChem(gb, d, L, embed, washer16) {
+  const parts = [], mats = [];
+  // ① 螺杆（全螺纹外观 = 贴图）
+  const rod = new THREE.CylinderGeometry(d / 2, d / 2, L, 8, 1);
+  rod.rotateX(Math.PI / 2);                         // ★ 轴 Y→Z（漏转=锚杆躺倒，渲染验证抓到）
+  rod.translate(0, 0, L / 2);                       // z 0..L
+  tagMaterial(rod, 0);
+  parts.push(rod);
+  const tex = threadTexture();
+  tex.repeat.set(Math.max(1, Math.round((Math.PI * d) / gb.P)),
+                 Math.max(1, Math.round(L / gb.P)));
+  mats.push(new THREE.MeshLambertMaterial({ color: 0xffffff, map: tex }));
+  // ② 化学药剂管（玻璃管套埋入段，外径≈钻孔 Φ(d+2)——表示钻孔内树脂胶结）
+  const cap = new THREE.CylinderGeometry(d / 2 + 1, d / 2 + 1, embed, 8, 1);
+  cap.rotateX(Math.PI / 2);                         // ★ 轴 Y→Z
+  cap.translate(0, 0, embed / 2);
+  tagMaterial(cap, 1);
+  parts.push(cap);
+  mats.push(new THREE.MeshLambertMaterial({ color: 0xc9b37e, transparent: true, opacity: 0.45 }));
+  // ③ 露出段：平垫（GB/T 97.1 M16 17×30×3）——★ 垫在底脚底板顶面（世界 z=40，
+  //    局部 = embed + 40；gen2 烘焙"底板16"贴地是与真实底板 24..40 错位的演示简化，
+  //    gen3 修到真实位置：锚杆穿 Φ20 地脚孔+底板，螺母坐底板顶面）
+  const w = ringGeo(washer16[1], washer16[0], washer16[2]);
+  w.translate(0, 0, embed + 40.0);
+  tagMaterial(w, 2);
+  parts.push(w);
+  mats.push(new THREE.MeshLambertMaterial({ color: STEEL }));
+  // ④ 法兰螺母 M16
+  const nf = ringGeo(gb.dc, d, gb.f);
+  nf.translate(0, 0, embed + 40.0 + washer16[2]);
+  tagMaterial(nf, 3);
+  const nh = hexGeo(gb.s, gb.m - gb.f, d);
+  nh.translate(0, 0, embed + 40.0 + washer16[2] + gb.f);
+  tagMaterial(nh, 3);
+  parts.push(nf, nh);
+  mats.push(new THREE.MeshLambertMaterial({ color: STEEL_DARK }));
+  const g = mergeGeoms(parts);
+  /* ★ bbox 居中（与 gen2 registry 同约定）：居中后埋入段 = z −125..5，
+   *   配合 rules usage.anchor.world_z=-5 → 埋入段世界 -130..0（地面 z=0）✔ */
+  g.computeBoundingBox();
+  const c = g.boundingBox.getCenter(new THREE.Vector3());
+  g.translate(-c.x, -c.y, -c.z);
+  return { geo: g, mats };
+}
+
+/* ---- 旧签名包装（兼容既有 import；几何升级为 GB 低模） ----
+ *  BOLT/WASHER/NUT 码 = 梁连接 M10 套（Φ11 孔 → M10）。 */
 export function buildBolt() {
-  const b = DIMS.bolt;
-  const head = new THREE.CylinderGeometry(b.headAcross / 2, b.headAcross / 2, b.headH, 6);
-  head.rotateX(Math.PI / 2);
-  head.translate(0, 0, b.headH / 2);
-  const shaft = new THREE.CylinderGeometry(b.dia / 2, b.dia / 2, b.len, 8);
-  shaft.rotateX(Math.PI / 2);
-  shaft.translate(0, 0, -b.len / 2);
-  const g = mergeGeoms([head, shaft]);
-  return g;
+  return buildHexBolt({ s: 16.0, k: 6.4, P: 1.5 }, 10, 25).geo;
 }
-
-/** 垫圈：薄圆环（低模 24 面）。★ M10 平垫外径 Ø21（原 Ø42 过大，
- *  会在梁钩爪后露出弧形碎片——2026-12-01 渲染验证发现并修正）。 */
 export function buildWasher() {
-  const g = new THREE.CylinderGeometry(10.5, 10.5, 2.5, 12);
-  g.rotateX(Math.PI / 2);
-  return g;
+  return buildPlainWasher([10.5, 20.0, 2.0]).geo;
 }
-
-/** 六角螺母低模。 */
 export function buildNut() {
-  const g = new THREE.CylinderGeometry(8, 8, 6, 6);
-  g.rotateX(Math.PI / 2);
-  return g;
+  return buildFlangeNut({ s: 16.0, m: 11.2, dc: 21.8, f: 1.8 }, 10).geo;
 }
 
 /** 简单盒子件（底脚/对接套/垫板/顶件按名字给外形）。 */
