@@ -180,17 +180,74 @@ export function createCore(container) {
 
   const geoCache = new Map();
   const braceGeoCache = new Map();
+  const matsCache = new Map();
   const meshes = new Map();      // code → InstancedMesh（拾取/高亮/移件共用）
   const codeBBox = new Map();    // code → 局部包围盒（实例矩阵变换后即世界包围盒）
   /* 实例总表（core 作用域）：code → { layer, list, mesh }；load() 填充，
      ui.js/mobile.js 经返回值 instances 读写实例位置与数量 */
   const instances = new Map();
+  let whData = null;                           // warehouse 原始数据（load 后可用）
 
   /** 加载布局 → 组装 InstancedMesh。onProgress(pct, text) 汇报进度。 */
+
+  /* ============================================================ 每码几何工厂
+   * load()（整库）与 diy.js（特写）共用 —— 「同一事实只写一遍」。
+   * 返回 { geo, mats }；几何/材质均按 code(+L) 缓存。 */
+  function buildCodeGeo(code, L) {
+    let geo, mats;
+    if (code === "ZB4015" || code === "ZB4016") {
+      const k = "col" + L;
+      if (!geoCache.has(k)) geoCache.set(k, buildColumn(L));
+      geo = geoCache.get(k);
+      const mk = "mats:" + code + ":" + L;
+      if (!matsCache.has(mk)) {
+        const faceTex = columnFaceTexture(), legTex = columnLegTexture();
+        faceTex.repeat.set(1, L / DIMS.pitch);
+        legTex.repeat.set(1, L / DIMS.pitch);
+        matsCache.set(mk, [mat(DIMS.color[code]), std(faceTex), std(legTex)]);
+      }
+      mats = matsCache.get(mk);
+    } else if (code.startsWith("HB2002")) {
+      const BL = { HB2002: 1444, HB2002_UP: 1515, HB2002_LAST: 1413, HB2002_H: 1308 }[code];
+      if (!braceGeoCache.has(code)) braceGeoCache.set(code, buildBrace(BL));
+      geo = braceGeoCache.get(code);
+      mats = matsCache.get("mats:" + code) ||
+        matsCache.set("mats:" + code, [mat(DIMS.color[code])]).get("mats:" + code);
+    } else if (code === "LB8020") {
+      if (!geoCache.has("beam")) geoCache.set("beam", buildBeamBody(1998));
+      geo = geoCache.get("beam");
+      /* ★ 单面 C 断面（官方"80单面抱合梁"）：上下钩爪即挂齿，单材质 */
+      mats = matsCache.get("mats:LB8020") ||
+        matsCache.set("mats:LB8020", [mat(DIMS.color.LB8020)]).get("mats:LB8020");
+    } else if (code === "LP0101") {
+      if (!geoCache.has("brk")) geoCache.set("brk", buildBracket());
+      geo = geoCache.get("brk");
+      mats = matsCache.get("mats:LP0101") ||
+        matsCache.set("mats:LP0101", [mat(DIMS.color.BRACKET), std(bracketFaceTexture())])
+          .get("mats:LP0101");
+    } else if (code === "BOLT" || code === "WASHER" || code === "NUT") {
+      const gk = "fx:" + code;
+      if (!geoCache.has(gk)) {
+        geoCache.set(gk, code === "BOLT" ? buildBolt() : code === "WASHER" ? buildWasher() : buildNut());
+      }
+      geo = geoCache.get(gk);
+      mats = matsCache.get("mats:FX") ||
+        matsCache.set("mats:FX", [mat(DIMS.color.BOLT)]).get("mats:FX");
+    } else {
+      const gk = "box:" + code;
+      if (!geoCache.has(gk)) geoCache.set(gk, buildSimpleBox(code));
+      geo = geoCache.get(gk);
+      mats = matsCache.get("mats:" + code) ||
+        matsCache.set("mats:" + code, [mat(DIMS.color[code] || "#8a9098")]).get("mats:" + code);
+    }
+    return { geo, mats };
+  }
+
   async function load(onProgress = () => {}) {
     const t0 = performance.now();
     onProgress(5, "读取布局数据…");
     const wh = await (await fetch("./data.json")).json();
+    whData = wh;                               // diy.js 取邻居/榀片数据用
     const S = wh.summary, bayW = S["货格宽"];
 
     /* 实例表直接用 core 作用域的 instances（ui.js 可读写实例位置） */
@@ -207,7 +264,7 @@ export function createCore(container) {
       const rz = isFront ? 180 : 0;              // 面板朝排外（F柱 Z180 / B柱 0，gen2 已验证）
       /* 【★ 2026-12-02 装配纠错（对齐 gen2 buildFrameAssembly 已验证值）】
        *   底脚 ZP1110：U套腹板贴立柱前面板 → Y 偏移 ∓37（F柱−37/B柱+37，CAD 实测 37）；
-       *   对接套 ZP3181：外套腹板同样贴面板 → 旋转与立柱**相反**（F柱0/B柱180）；
+       *   对接套 ZP3181：旋转与立柱**相反**（F柱0/B柱180），无 Y 偏移（gen2 sy=fy）；
        *   顶件 ZP6106：顶板偏片内 ∓91（F柱−91/B柱+91），旋转同样与立柱相反；
        *   垫板/柱段随立柱 rz。 */
       minX = Math.min(minX, col.x); maxX = Math.max(maxX, col.x);
@@ -215,7 +272,7 @@ export function createCore(container) {
       for (const st of col.stack) {
         let dy = 0, rzThis = rz;
         if (st.code === "ZP1110") dy = isFront ? -37 : 37;
-        else if (st.code === "ZP3181") { rzThis = isFront ? 0 : 180; dy = isFront ? -37 : 37; }
+        else if (st.code === "ZP3181") { rzThis = isFront ? 0 : 180; }  // 对接套无 Y 偏移（gen2: sy=fy）
         else if (st.code === "ZP6106") { rzThis = isFront ? 0 : 180; dy = isFront ? -91 : 91; }
         if (st.code === "ZB4015" || st.code === "ZB4016")
           put(st.code, "upright", col.x, col.y, st.z0, 0, 0, rz, "col" + (st.z1 - st.z0));
@@ -276,31 +333,9 @@ export function createCore(container) {
     const euler = new THREE.Euler();
     let triTotal = 0, nInst = 0;
     for (const [code, { layer, list }] of instances) {
-      let geo, mats;
-      if (code === "ZB4015" || code === "ZB4016") {
-        const L = list[0].geoKey ? +list[0].geoKey.slice(3) : 0;
-        const k = "col" + L;
-        if (!geoCache.has(k)) geoCache.set(k, buildColumn(L));
-        geo = geoCache.get(k);
-        const faceTex = columnFaceTexture(), legTex = columnLegTexture();
-        faceTex.repeat.set(1, L / DIMS.pitch);
-        legTex.repeat.set(1, L / DIMS.pitch);
-        mats = [mat(DIMS.color[code]), std(faceTex), std(legTex)];
-      } else if (code.startsWith("HB2002")) {
-        const L = { HB2002: 1444, HB2002_UP: 1515, HB2002_LAST: 1413, HB2002_H: 1308 }[code];
-        if (!braceGeoCache.has(code)) braceGeoCache.set(code, buildBrace(L));
-        geo = braceGeoCache.get(code);
-        mats = [mat(DIMS.color[code])];
-      } else if (code === "LB8020") {
-        geo = buildBeamBody(1998);
-        // ★ 单面 C 断面（官方"80单面抱合梁"）：上下钩爪即挂齿，单材质
-        mats = [mat(DIMS.color.LB8020)];
-      } else if (code === "LP0101") {
-        geo = buildBracket(); mats = [mat(DIMS.color.BRACKET), std(bracketFaceTexture())];
-      } else if (code === "BOLT") { geo = buildBolt(); mats = [mat(DIMS.color.BOLT)]; }
-      else if (code === "WASHER") { geo = buildWasher(); mats = [mat(DIMS.color.BOLT)]; }
-      else if (code === "NUT") { geo = buildNut(); mats = [mat(DIMS.color.BOLT)]; }
-      else { geo = buildSimpleBox(code); mats = [mat(DIMS.color[code] || "#8a9098")]; }
+      /* 柱段长度取自 geoKey（"col"+L）；其余码几何固定 */
+      const L = list[0].geoKey ? +list[0].geoKey.slice(3) : 0;
+      const { geo, mats } = buildCodeGeo(code, L);
 
       const im = new THREE.InstancedMesh(geo, mats, list.length);
       list.forEach((it, i) => {
@@ -329,6 +364,8 @@ export function createCore(container) {
     buildSite();
 
     onProgress(100, "就绪");
+    /* mesh 引用回填实例表（diy.js ghost 用 rec.mesh.geometry） */
+    for (const [code, rec] of instances) rec.mesh = meshes.get(code);
     const stats = {
       order: wh.project, summary: S, nInst, triTotal,
       seconds: (performance.now() - t0) / 1000,
@@ -430,11 +467,17 @@ export function createCore(container) {
   const _dummy = new THREE.Object3D();
   const _euler = new THREE.Euler();
   function setInstancePos(code, i, x, y, z) {
-    const rec = instances.get(code);
-    const it = rec.list[i];
+    const it = instances.get(code).list[i];
+    setInstanceTransform(code, i, x, y, z, it.rx, it.ry, it.rz);
+  }
+
+  /** 写回实例位姿（DIY 应用：位置 + 欧拉角，度）。 */
+  function setInstanceTransform(code, i, x, y, z, rx, ry, rz) {
+    const it = instances.get(code).list[i];
     it.x = x; it.y = y; it.z = z;
+    it.rx = rx; it.ry = ry; it.rz = rz;
     _dummy.position.set(x, y, z);
-    _euler.set(it.rx * Math.PI / 180, it.ry * Math.PI / 180, it.rz * Math.PI / 180);
+    _euler.set(rx * Math.PI / 180, ry * Math.PI / 180, rz * Math.PI / 180);
     _dummy.setRotationFromEuler(_euler);
     _dummy.updateMatrix();
     meshes.get(code).setMatrixAt(i, _dummy.matrix);
@@ -478,13 +521,12 @@ export function createCore(container) {
     renderer.render(scene, camera);
   }
 
-  /* mesh 引用回填实例表（load 后调用一次） */
-  for (const [code, rec] of instances) rec.mesh = meshes.get(code);
-
   return {
     scene, camera, renderer, controls, layers, load, setView, resize, animate, VIEWS,
     flyTo, pickAt, SITE, siteGroup, buildSite, worldToSite, siteToWorld,
     instances, meshes, codeBBox, instanceBBox, setInstancePos,
+    setInstanceTransform, buildCodeGeo,
     highlightCode, clearHighlight, pauseRender,
+    get whData() { return whData; },
   };
 }

@@ -48,6 +48,35 @@
   #propPanel{right:16px;top:64px;display:none}
   #propPanel.open{display:block}
 
+  /* ---------- DIY 特写模式覆盖层 ---------- */
+  #diyOverlay{position:absolute;inset:0;z-index:50;display:none;background:#0d1218}
+  #diyOverlay.open{display:block}
+  #diyViewport{position:absolute;inset:0}
+  #diyTop{position:absolute;left:0;right:0;top:0;z-index:52;display:flex;gap:8px;
+    align-items:center;padding:8px 12px;background:rgba(10,14,18,.85);border-bottom:1px solid #2b333c}
+  #diyTop b{color:#ffd76a;font-size:14px}
+  #diyTop em{color:#8a94a2;font-style:normal;font-size:12px;flex:1}
+  #diyTop button{background:#1d252e;border:1px solid #2b333c;color:#c3cbd4;border-radius:8px;
+    padding:5px 14px;cursor:pointer;font:inherit}
+  #diyTop button:hover{background:#2a333d;color:#fff}
+  #diyTop .apply{background:#1f4d33;border-color:#2e9e5b;color:#bde8cc}
+  #diyApplyStat{color:#7fd1a0;font-size:12px}
+  #diyLeft{position:absolute;left:12px;top:52px;z-index:52;width:250px}
+  #diyRight{position:absolute;right:12px;top:52px;z-index:52;width:280px}
+  #diyHolePanel{position:absolute;left:50%;top:52px;transform:translateX(-50%);z-index:53;
+    width:300px;display:none}
+  #diyHolePanel.open{display:block}
+  .diybtn{width:100%;background:#1f3a5f;border:1px solid #3d6ea5;color:#cfe4ff;border-radius:8px;
+    padding:7px 0;margin:8px 0 2px;cursor:pointer;font:inherit}
+  .diybtn:hover{background:#2a4d7d}
+  .holebtn{background:#1d252e;border:1px solid #2b333c;color:#c3cbd4;border-radius:6px;
+    padding:3px 10px;cursor:pointer;font-size:12px}
+  .holebtn:hover{background:#2a333d;color:#fff}
+  .hole-row{cursor:pointer}
+  .hole-row:hover b{color:#ffd76a}
+  .rotbtn{background:#1d252e;border:1px solid #2b333c;color:#c3cbd4;border-radius:6px;
+    padding:3px 8px;cursor:pointer;font-size:12px;margin-right:4px}
+
   /* ---------- 工具栏（R-21 原则：3 按钮，不喧宾夺主） ---------- */
   #toolbar{position:absolute;left:50%;transform:translateX(-50%);top:12px;z-index:20;
     display:flex;gap:6px}
@@ -95,6 +124,45 @@
 </div>
 
 <div id="tips">左键单击聚焦 · 双击高亮同码 · 右键选轴心/拖动移件 · 中键平移 · 滚轮朝鼠标缩放 —— 贴图孔位处螺栓/挂齿按白名单穿模</div>
+
+
+<div id="diyOverlay">
+  <div id="diyViewport"></div>
+  <div id="diyTop">
+    <b id="diyName">DIY 特写</b><em id="diyCode"></em>
+    <span id="diyApplyStat"></span>
+    <button id="diyAlign">对齐安装位</button>
+    <button id="diyReset">复位位姿</button>
+    <button id="diyApply" class="apply">应用位姿到整库</button>
+    <button id="diyExit">✕ 退出 DIY（Esc）</button>
+  </div>
+  <div id="diyLeft" class="panel open">
+    <div class="phead"><b>摆弄</b></div>
+    <div class="pbody" id="diyXform"></div>
+  </div>
+  <div id="diyRight" class="panel open">
+    <div class="phead"><b>安装关系</b></div>
+    <div class="pbody">
+      <div class="psec">装配说明（CAD 已验证）</div>
+      <div class="pnote" id="diyMating" style="margin:2px 0 8px"></div>
+      <div class="psec">邻居 ghost（真实相对位置）</div>
+      <div id="diyGhosts"></div>
+      <div class="psec">孔位（点击标记或行）</div>
+      <div id="diyHoles"></div>
+    </div>
+  </div>
+  <div id="diyHolePanel" class="panel open">
+    <div class="phead"><b id="diyHoleName">孔位</b><button class="pclose" id="diyHoleClose" title="关闭">×</button></div>
+    <div class="pbody">
+      <div id="diyHoleInfo"></div>
+      <div style="display:flex;gap:6px;margin-top:8px">
+        <button id="diyHoleToggle" class="holebtn" style="flex:1">装/拆螺栓螺母</button>
+        <button id="diyHoleFlip" class="holebtn" style="flex:1">翻转头侧</button>
+      </div>
+      <div class="pnote">螺栓开关仅作用于本特写场景（沙盒）；位姿可用「应用位姿到整库」写回该实例。</div>
+    </div>
+  </div>
+</div>
 
 <script type="importmap">
 { "imports": { "three": "../vendor/three.module.js" } }

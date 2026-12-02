@@ -6,6 +6,7 @@
  * ==========================================================================*/
 import { createCore } from "./core.js";
 import { installUI } from "./ui.js";
+import { createDiy } from "./diy.js";
 
 async function main() {
   const core = createCore(document.getElementById("gl"));
@@ -38,8 +39,10 @@ async function main() {
   core.resize();
   addEventListener("resize", () => core.resize());
 
-  /* 七项交互（面板/聚焦/双击高亮/右键轴心/移件/地面属性/滚轮已在 core） */
-  installUI(core);
+  /* 七项交互 + DIY 特写模式 */
+  const diy = createDiy(core);
+  installUI(core, diy);
+  window.__diy = diy;
 }
 
 main().catch((e) => {

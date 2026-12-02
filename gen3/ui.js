@@ -33,7 +33,7 @@ function setupPanels() {
 }
 
 /* ---------------------------------------------------------- 安装入口 */
-export function installUI(core) {
+export function installUI(core, diy) {
   const { camera, controls, renderer } = core;
   const dom = renderer.domElement;
   const { panelCtrl, propCtrl } = setupPanels();
@@ -131,11 +131,16 @@ export function installUI(core) {
       `<span>所在图层</span><b>${rec.layer}</b>` +
       `<span>全库数量</span><b>${rec.list.length.toLocaleString()}</b>`;
     body.appendChild(meta);
+    const diyBtn = document.createElement("button");
+    diyBtn.className = "diybtn";
+    diyBtn.textContent = "🔧 进入 DIY 特写模式";
+    diyBtn.addEventListener("click", () => { panelCtrl.hide(); diy.enter(code, instanceId); });
+    body.appendChild(diyBtn);
     const note = document.createElement("div");
     note.className = "pnote";
     note.textContent = highlight
-      ? "同码实例已金色高亮（双击切换）。右键 = 设为旋转轴心 / 按住拖动移件。"
-      : "右键 = 设为旋转轴心 / 按住拖动移件；双击 = 高亮全库同码。";
+      ? "同码实例已金色高亮（双击切换）。"
+      : "双击 = 高亮全库同码。";
     body.appendChild(note);
     panelCtrl.show();
   }
@@ -286,7 +291,15 @@ export function installUI(core) {
       _rightState = { hit, moved: false };
       return;
     }
-    /* 选中 + 设为临时旋转轴心（旋转天然围绕 target 转 —— OrbitControls 原生语义） */
+    /* 【★ 2026-12-02 DIY 模式】右键点构件 = 进入独立特写 DIY 场景（用户需求原话）。
+       自由摆弄/孔位/螺栓开关/安装关系都在特写场景内完成（见 diy.js）；
+       右键空白仍是轴心复位。 */
+    if (hit.type === "comp") {
+      clearSelection();
+      diy.enter(hit.code, hit.instanceId);
+      _rightState = null;
+      return;
+    }
     selectComp(hit);
     const bb = core.instanceBBox(hit.code, hit.instanceId);
     if (!bb.isEmpty()) setPivotAt(bb.getCenter(new THREE.Vector3()),
