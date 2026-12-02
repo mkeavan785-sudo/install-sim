@@ -190,11 +190,66 @@ export function createCore(container) {
 
   /** 加载布局 → 组装 InstancedMesh。onProgress(pct, text) 汇报进度。 */
 
+  /* ============================================================ CAD 实体网格（registry）
+   * 【2026-12-02 接盘】gen2 的 registry 是 CAD 实体级几何（beam_step.py step beam
+   *   含挂片跨骑梁端、verify_tab_bracket 21 项全绿）—— gen3 告别方盒/近似断面：
+   *   registry_dec.json = 减面版（整库 InstancedMesh 用，10.7M tris）
+   *   registry.json     = 全精度版（DIY 特写用，仅渲染一两件） */
+  let regDec = null, regFull = null;
+  function decodeRegistry(entry) {
+    const bin = window.atob(entry.P64);
+    const n = bin.length / 4;
+    const pv = new Int32Array(n);
+    for (let i = 0; i < n; i++)
+      pv[i] = (bin.charCodeAt(i*4) | bin.charCodeAt(i*4+1) << 8 |
+               bin.charCodeAt(i*4+2) << 16 | bin.charCodeAt(i*4+3) << 24);
+    const q = entry.quant || 0.1;
+    const P = new Float32Array(n);
+    for (let i = 0; i < n; i++) P[i] = pv[i] * q;
+    const fb = window.atob(entry.F64);
+    const fn = fb.length / 4;
+    /* ★ 索引必须 UNSIGNED 类型：Int32Array 索引 → drawElements gl.INT 非法 → 整网格静默不画
+     *   （CPU raycast 正常，所以只有"拾取得到但看不见"这种诡异现象） */
+    const fv = new Uint32Array(fn);
+    for (let i = 0; i < fn; i++)
+      fv[i] = (fb.charCodeAt(i*4) | fb.charCodeAt(i*4+1) << 8 |
+               fb.charCodeAt(i*4+2) << 16 | fb.charCodeAt(i*4+3) << 24);
+    const g = new THREE.BufferGeometry();
+    g.setAttribute("position", new THREE.BufferAttribute(P, 3));
+    g.setIndex(new THREE.BufferAttribute(fv, 1));
+    g.computeVertexNormals();
+    return g;
+  }
+  const regGeoCache = new Map();
+  function regGeo(code, full) {
+    const src = full ? regFull : regDec;
+    if (!src || !src[code]) return null;
+    const k = (full ? "full:" : "dec:") + code;
+    if (!regGeoCache.has(k)) regGeoCache.set(k, decodeRegistry(src[code]));
+    return regGeoCache.get(k);
+  }
+
   /* ============================================================ 每码几何工厂
    * load()（整库）与 diy.js（特写）共用 —— 「同一事实只写一遍」。
    * 返回 { geo, mats }；几何/材质均按 code(+L) 缓存。 */
   function buildCodeGeo(code, L) {
     let geo, mats;
+    const rg = regGeo(code, false);
+    if (rg) {
+      /* CAD 实体网格（整库减面版）：横梁(含挂片跨骑)/斜撑/底脚/对接套/顶件/垫板 */
+      geo = rg;
+      /* ★ 必须单材质（不可数组）：registry 几何无 groups，
+       *   Mesh.raycast 对数组材质按 groups 遍历 → 空 groups = 拾取永不命中。
+       *   CAD 网格三角形绕向不保证朝外 → DoubleSide 兜底渲染与拾取。 */
+      const mk = "mats:" + code;
+      if (!matsCache.has(mk)) {
+        const m2 = mat(DIMS.color[code] || "#8a9098");
+        m2.side = THREE.DoubleSide;
+        matsCache.set(mk, m2);
+      }
+      mats = matsCache.get(mk);
+      return { geo, mats };
+    }
     if (code === "ZB4015" || code === "ZB4016") {
       const k = "col" + L;
       if (!geoCache.has(k)) geoCache.set(k, buildColumn(L));
@@ -248,12 +303,13 @@ export function createCore(container) {
     onProgress(5, "读取布局数据…");
     const wh = await (await fetch("./data.json")).json();
     whData = wh;                               // diy.js 取邻居/榀片数据用
+    regDec = await (await fetch("./registry_dec.json")).json();  // CAD 实体减面网格
     const S = wh.summary, bayW = S["货格宽"];
 
     /* 实例表直接用 core 作用域的 instances（ui.js 可读写实例位置） */
-    const put = (code, layer, x, y, z, rx = 0, ry = 0, rz = 0, geoKey = null) => {
+    const put = (code, layer, x, y, z, rx = 0, ry = 0, rz = 0, geoKey = null, quat = null) => {
       if (!instances.has(code)) instances.set(code, { layer, list: [] });
-      instances.get(code).list.push({ x, y, z, rx, ry, rz, geoKey });
+      instances.get(code).list.push({ x, y, z, rx, ry, rz, geoKey, quat });
     };
     /* 内容包围盒（X/Y）→ 地坪真比例尺寸（七项-6：内容 + 3m 施工余量） */
     let minX = 1e9, maxX = -1e9, minY = 1e9, maxY = -1e9;
@@ -282,16 +338,55 @@ export function createCore(container) {
     }
 
     onProgress(45, "解析斜撑链…");
-    /* 【★ 2026-12-02 之字形纠错】布点表的 side（F/B）决定斜撑 lean 方向 ——
-     *   F=低端在前柱（rx=deg，gen2 upDir=−1 基准）/ B=低端在后柱（rx=−deg，镜像基准）。
-     *   之前 data.json 导出丢了 side ⇒ 整库斜撑顺边倒（之字形装成平行 ////）。
-     *   x 偏移 ∓14：斜撑截面让出立柱腿位（gen2 sideX=upDir*14）。 */
+    /* 【★ 2026-12-02 接盘 gen2 frmBrace 四元数（逐字移植）】
+     *   之字形 side(F/B) ↔ upDir(∓1)；C 口相向靠 n=(−upDir,0,0) 实现 ——
+     *   之前用 Euler 近似把 C 口转成同向（斜撑安装错误的根源之一）。
+     *   makeBasis(t,n,h)：局部 X→t（长度，沿抬升方向倾斜）、Y→n（24 宽沿排向）、
+     *   Z→h（40 高在片深-高度平面）—— 与 registry 斜撑网格局部系一致。 */
     const braceCode = (L) =>
       L === 1394 ? "HB2002" : L === 1465 ? "HB2002_UP" : L === 1363 ? "HB2002_LAST" : "HB2002_H";
+    const _m4 = new THREE.Matrix4();
     for (const br of wh.braces) {
       const side = br.side || "F";
-      put(braceCode(br.L), "brace", br.x + (side === "F" ? -14 : 14), br.y, br.z,
-          side === "F" ? br.deg : -br.deg, 0, 90);
+      const code2 = braceCode(br.L);
+      if (br.deg === 0 || br.up === null) {
+        /* 横撑：水平沿片深，gen2 qZ(180)，位置在榀片中心（无 ∓14 让位） */
+        put(code2, "brace", br.x, br.y, br.z, 0, 0, 180);
+        continue;
+      }
+      const upDir = side === "F" ? -1 : 1;
+      const a = Math.abs(br.deg) * Math.PI / 180;
+      const C = Math.cos(a), S = Math.sin(a);
+      const t = new THREE.Vector3(0, upDir * C, S);
+      const n = new THREE.Vector3(-upDir, 0, 0);
+      const h = new THREE.Vector3(0, -upDir * S, C);   // ★ 右手系 h=t×n（gen2 修正）
+      const q = new THREE.Quaternion()
+        .setFromRotationMatrix(new THREE.Matrix4().makeBasis(t, n, h));
+      put(code2, "brace", br.x + upDir * 14, br.y, br.z, 0, 0, 0, null, q.toArray());
+    }
+
+    /* 斜撑长螺栓（gen2：同一立柱侧孔位共用一套长螺栓 M10×60，贯穿两斜撑端孔+柱腿，
+     *   轴沿排方向 X；垫圈 −X 头侧 / 螺母 +X）。端孔位 = 中心 ± C·half / ± S·half，
+     *   half = L/2（data L 即孔距），C/S 取 |deg|；孔位按榀片去重。 */
+    {
+      const seen = new Set();
+      for (const br of wh.braces) {
+        if (br.deg === 0 || br.up === null) continue;   // 横撑无端孔
+        const a = Math.abs(br.deg) * Math.PI / 180;
+        const C = Math.cos(a), S = Math.sin(a);
+        const upDir = (br.side || "F") === "F" ? -1 : 1;
+        const half = br.L / 2;
+        for (const sg of [-1, 1]) {
+          const ey = br.y + sg * upDir * C * half;
+          const ez = br.z + sg * S * half;
+          const key = Math.round(ey) + ":" + Math.round(ez);
+          if (seen.has(key)) continue;
+          seen.add(key);
+          put("BOLT", "fastener", br.x, ey, ez, 0, 90, 0);          // 轴沿排 X
+          put("WASHER", "fastener", br.x - 28, ey, ez, 0, 90, 0);
+          put("NUT", "fastener", br.x + 30, ey, ez, 0, 90, 0);
+        }
+      }
     }
 
     onProgress(60, "解析横梁与挂片…");
@@ -302,28 +397,22 @@ export function createCore(container) {
            ⇒ ry=180（绕长轴 X 的竖直翻转？否——绕 Y 翻 Z，高不变 ✔）
          back 梁 ⇒ 开口 +Y ⇒ ry=0
          （不能用 rx=180：会把顶板加强筋翻到底部——断面上下不对称） */
-      put("LB8020", "beam", cx, b.y, b.z_top, 0, b.side === "front" ? 180 : 0, 0);
-      const zk = b.z_top + 42;                   // 最顶孔 = 梁高中心 +42（=挂片孔147 → 802）
-      /* 【★★ 2026-12-02 挂片朝向纠错（CAD 实测 · 开发日志 2026-12-01 方向确认）】
-       *   挂片背板厚 3.25 **沿排方向 X**（主视图实测 X∈[28.4,31.6]）——
-       *   旧版按 11-30 结论装成法向沿片深（转了 90°），是错的。
-       *   正确：背板 ⊥ 排方向，贴在立柱 Ω 型腿**侧面**（x=榀片中心±30，腿 |X|=26..28）；
-       *   钩爪从背板背面伸 12.7 跨过腿勾住（指向榀片中心）；
-       *   板宽 65 沿片深 Y、高 205 沿 Z；两 Φ11 孔 z = 梁高中心 −33 / +42（727/802）。
-       *   Euler(0,90,90)：局部 X→Y / Y→Z / Z→X —— 左端挂片齿朝 −X（指向榀片中心）；
-       *   Euler(0,270,90)：右端挂片镜像，齿朝 +X。两端各自指向所在榀片中心。 */
-      const holeZs = [zk - 75, zk];              // = 727 / 802（★75 孔距）
+      /* 【★★ 2026-12-02 接盘 R-19/R-20 定案（verify_tab_bracket 21/21 全绿）】
+       *   registry LB8020 = gen2 beam_step.py 的 step beam（CAD 实体级）：
+       *   梁体 LB8007（43~54×80，抱腿钩爪）+ 挂片跨骑梁端**全部烘焙在内**——
+       *   gen3 不再单独放挂片实例、也不再放参数化梁体（之前的单面 C 断面是错的）。
+       *   网格局部系 X=梁长 / Y=片深 / Z=挂片高，与整库摆位一致 → **无需旋转**；
+       *   back 排开口朝另一侧 → rz=180（翻 X/Y，高度不动）。
+       *   螺栓（R-19 验收器第 12 项）：**只装最顶孔**（z=梁高中心+42 = 802），
+       *   轴沿**片深**（11-30 结论被 12-01 错改、R-19 恢复），4 颗/梁 = 33600 = BOM ✔ */
+      put("LB8020", "beam", cx, b.y, b.z_top, 0, 0, b.side === "back" ? 180 : 0);
+      const zk = b.z_top + 42;                   // 最顶孔 = 802（★75 孔距，72 孔不装螺栓）
+      const sY = b.side === "front" ? 1 : -1;    // 片深外侧方向（螺栓头侧）
       for (const px of [b.x + 30, b.x + bayW - 30]) {
-        const left = px === b.x + 30;
-        put("LP0101", "bracket", px, b.y, zk, 0, left ? 90 : 270, 90);
-        /* 梁-柱连接螺栓（CAD 三级装配树：螺栓轴沿排方向 X，头朝跨中可见）：
-         *   每端 2 孔各一套（2 孔 × 2 端 × 8400 梁 = 33600 = BOM 紧固件数 ✔）
-         *   六角头 → 平垫 → 挂片背板 → 立柱腿壁 → 法兰螺母（位置偏移照搬 gen2 已验证值） */
-        const dir = left ? 1 : -1;               // 跨中方向
-        for (const hz of holeZs) {
-          put("BOLT", "fastener", px, b.y, hz, 0, dir * 90, 0);
-          put("WASHER", "fastener", px + dir * 5, b.y, hz, 0, dir * 90, 0);
-          put("NUT", "fastener", px - dir * 12, b.y, hz, 0, dir * 90, 0);
+        for (const bx of [px - 4, px + 4]) {     // 背靠背两片，各 1 颗（夹腿）
+          put("BOLT", "fastener", bx, b.y + sY * 36, zk, -90 * sY, 0, 0);
+          put("WASHER", "fastener", bx, b.y + sY * 33, zk, -90 * sY, 0, 0);
+          put("NUT", "fastener", bx, b.y + sY * 8, zk, -90 * sY, 0, 0);
         }
       }
     }
@@ -340,8 +429,11 @@ export function createCore(container) {
       const im = new THREE.InstancedMesh(geo, mats, list.length);
       list.forEach((it, i) => {
         dummy.position.set(it.x, it.y, it.z);
-        euler.set(it.rx * Math.PI / 180, it.ry * Math.PI / 180, it.rz * Math.PI / 180);
-        dummy.setRotationFromEuler(euler);
+        if (it.quat) dummy.quaternion.fromArray(it.quat);   // 斜撑 makeBasis 四元数
+        else {
+          euler.set(it.rx * Math.PI / 180, it.ry * Math.PI / 180, it.rz * Math.PI / 180);
+          dummy.setRotationFromEuler(euler);
+        }
         dummy.updateMatrix();
         im.setMatrixAt(i, dummy.matrix);
       });
@@ -523,7 +615,7 @@ export function createCore(container) {
 
   return {
     scene, camera, renderer, controls, layers, load, setView, resize, animate, VIEWS,
-    flyTo, pickAt, SITE, siteGroup, buildSite, worldToSite, siteToWorld,
+    flyTo, pickAt, raycaster, SITE, siteGroup, buildSite, worldToSite, siteToWorld,
     instances, meshes, codeBBox, instanceBBox, setInstancePos,
     setInstanceTransform, buildCodeGeo,
     highlightCode, clearHighlight, pauseRender,

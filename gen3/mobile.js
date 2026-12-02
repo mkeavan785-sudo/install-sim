@@ -2,7 +2,8 @@
  * gen3/mobile.js —— 手机版 UI（桌面端呈手机外框，移动端全屏）
  * ----------------------------------------------------------------------------
  * 【UI 模式（GitHub 调研后手写，零依赖）】
- *   · 底部 Tab Bar（4 页签：总览/图层/拼装/信息）—— Instagram 式导航
+ *   · 底部 Tab Bar（3 页签：总览/图层/信息）—— Instagram 式导航
+ *   【2026-12-02 删拼装页签】用户指令：错误模型的拼装演示直接删除
  *   · Bottom Sheet（构件详情：拖拽把手 + 半开/全开 snap + 点遮罩关）
  *   · 图层开关列表（可见性 + 实例数）
  *   · 视图 chips（全景/单榀/节点/俯视）
@@ -57,7 +58,7 @@ function setStat(t) { $("#stat").textContent = t; }
 /* ------------------------------------------------------------ Tab Bar */
 function wireTabs(core, stats) {
   const pages = { overview: $("#pageOverview"), layers: $("#pageLayers"),
-                  build: $("#pageBuild"), info: $("#pageInfo") };
+                  info: $("#pageInfo") };
   const panel = $("#panel");
   document.querySelectorAll(".tabbar button").forEach((btn) => {
     btn.onclick = () => {
@@ -68,7 +69,6 @@ function wireTabs(core, stats) {
       for (const k in pages) pages[k].classList.toggle("show", k === btn.dataset.page);
       panel.classList.add("open");
       if (btn.dataset.page === "layers") renderLayers(core, stats);
-      if (btn.dataset.page === "build") renderBuild();
       if (btn.dataset.page === "info") renderInfo(stats);
     };
   });
@@ -106,59 +106,6 @@ function wireViews(core) {
     };
   });
   $("#fabReset").onclick = () => core.setView("all");
-}
-
-/* ------------------------------------------------------------ 拼装（简化：分步显隐） */
-let buildTimer = null;
-async function renderBuild() {
-  const box = $("#pageBuild");
-  if (box.dataset.ready) return;
-  box.dataset.ready = "1";
-  const plan = await (await fetch("../assembly_plan.json")).json();
-  const steps = plan.steps.filter((s) => s.count > 0);
-  const list = $("#buildSteps");
-  list.innerHTML = steps.map((s, i) =>
-    `<div class="step" data-i="${i}"><b>${i + 1}</b><span>${s.title}</span><em>${s.count}</em></div>`).join("");
-  let running = false, idx = 0;
-
-  const setLayerVis = (visibleCodes) => {
-    // 拼装模式：只显示已装步骤涉及的码
-    for (const [code, im] of iterMeshes()) {
-      im.visible = visibleCodes.has(code);
-    }
-  };
-  function* iterMeshes() {
-    for (const k of Object.keys(window.__core.layers))
-      for (const ch of window.__core.layers[k].children) yield [ch.userData.code, ch];
-  }
-
-  $("#btnBuildStart").onclick = () => {
-    if (running) return;
-    running = true; idx = 0;
-    const codes = new Set();
-    setLayerVis(codes);
-    buildTimer = setInterval(() => {
-      if (idx >= steps.length) { clearInterval(buildTimer); running = false;
-        $("#buildProg").textContent = "拼装演示完成"; return; }
-      const s = steps[idx];
-      codes.add(s.code);
-      // 立柱类整层显示（分层逐步意义不大时按码显示即可）
-      setLayerVis(codes);
-      list.querySelectorAll(".step").forEach((el, i) =>
-        el.classList.toggle("done", i <= idx));
-      list.children[idx]?.scrollIntoView({ block: "nearest" });
-      $("#buildProg").textContent = `第 ${idx + 1}/${steps.length} 步 · ${s.title}`;
-      idx++;
-    }, 900);
-  };
-  $("#btnBuildStop").onclick = () => { clearInterval(buildTimer); running = false; };
-  $("#btnBuildReset").onclick = () => {
-    clearInterval(buildTimer); running = false;
-    setLayerVis(null);
-    for (const [code, im] of iterMeshes()) im.visible = true;
-    list.querySelectorAll(".step").forEach((el) => el.classList.remove("done"));
-    $("#buildProg").textContent = "";
-  };
 }
 
 /* ------------------------------------------------------------ 信息页 */

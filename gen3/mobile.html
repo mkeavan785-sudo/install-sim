@@ -87,7 +87,6 @@ body.native #notch{display:none}
 .layerRow input:checked + i{background:#2d6a4f}
 .layerRow input:checked + i::after{left:20px;background:#fff}
 
-/* 拼装页 */
 .step{display:flex;align-items:center;gap:10px;padding:8px 6px;font-size:13px;
   border-bottom:1px solid #1c242e;color:#aeb9c6}
 .step b{width:22px;height:22px;border-radius:50%;background:#232c36;color:#8fa0b2;
@@ -99,7 +98,6 @@ body.native #notch{display:none}
 .btnrow button{flex:1;padding:10px;border-radius:12px;border:1px solid #2b3642;
   background:#1a222b;color:#dfe6ee;font-size:13px;cursor:pointer}
 .btnrow button.pri{background:#2d6a4f;border-color:#3d8f5f}
-#buildProg{font-size:12px;color:#8fb7a2;min-height:16px}
 
 /* Bottom Sheet */
 #sheetMask{position:absolute;inset:0;z-index:44;background:rgba(0,0,0,.45);display:none}
@@ -157,16 +155,6 @@ body.native #notch{display:none}
           </div>
         </div>
         <div class="page" id="pageLayers"><h4>图层</h4><div class="list"></div></div>
-        <div class="page" id="pageBuild">
-          <h4>拼装演示（按 CAD 装配顺序）</h4>
-          <div class="btnrow">
-            <button class="pri" id="btnBuildStart">开始</button>
-            <button id="btnBuildStop">暂停</button>
-            <button id="btnBuildReset">复位</button>
-          </div>
-          <div id="buildProg"></div>
-          <div class="list" id="buildSteps"></div>
-        </div>
         <div class="page" id="pageInfo"><h4>订单参数</h4><div class="list"></div></div>
       </div>
 
@@ -182,7 +170,6 @@ body.native #notch{display:none}
       <nav class="tabbar">
         <button class="on" data-page="overview"><i>⌂</i>总览</button>
         <button data-page="layers"><i>≡</i>图层</button>
-        <button data-page="build"><i>⚙</i>拼装</button>
         <button data-page="info"><i>ℹ</i>信息</button>
       </nav>
     </div>

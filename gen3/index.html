@@ -128,9 +128,13 @@
 
 <div id="diyOverlay">
   <div id="diyViewport"></div>
+  <div id="diyHint" style="position:absolute;left:50%;bottom:10px;transform:translateX(-50%);z-index:52;color:#79838f;font-size:12px">拖动构件=移动 · 左键空白=旋转视角 · 滚轮=缩放 · 点青色圆环=选孔位 · Esc=退出</div>
   <div id="diyTop">
     <b id="diyName">DIY 特写</b><em id="diyCode"></em>
     <span id="diyApplyStat"></span>
+    <button id="diyViewFront">正视</button>
+    <button id="diyViewSide">侧视</button>
+    <button id="diyViewIso">轴测</button>
     <button id="diyAlign">对齐安装位</button>
     <button id="diyReset">复位位姿</button>
     <button id="diyApply" class="apply">应用位姿到整库</button>

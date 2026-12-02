@@ -45,40 +45,40 @@ const MATING = {
   "ZP6106": "柱顶件：顶板水平盖柱顶（21425..21731），U 套竖直向下插柱型腔；旋转与立柱相反。",
 };
 
-/** 每码孔位定义（局部坐标 = gen3 几何局部系；axis=孔轴；boltable=可装螺栓）。
- *  全部出自开发记录已验证数值。 */
+/** 每码孔位定义（★ 局部坐标 = registry/DIY 几何局部系；axis=孔轴；出自 R-19/R-20 定案） */
 function holeDefs(code, L) {
   const out = [];
   if (code === "ZB4015" || code === "ZB4016") {
-    // 前面板 Φ11 孔网：x=±30、局部 z≡12(mod 75)（世界 52 − 底脚40）
+    // 前面板 Φ11 孔网：x=±30、局部 z≡12(mod 75)（世界 52 − 底脚40）；孔轴=片深外侧 −Y
     const n = Math.floor((L - 12) / 75) + 1;
     for (let k = 0; k < n; k++)
       for (const sx of [-30, 30])
         out.push({ pos: [sx, 0, 12 + 75 * k], axis: [0, -1, 0], d: 11,
                    label: `前面板孔 Φ11（x=${sx}，z=${12 + 75 * k}）` });
   } else if (code === "LP0101") {
-    // 两 Φ11（孔心基准已平移到原点；72/147 → 局部 y −75/0），孔轴=背板法向 Z
-    out.push({ pos: [0, -75, 0], axis: [0, 0, 1], d: 11, label: "Φ11 竖向调节孔（z=72）" });
-    out.push({ pos: [0, 0, 0], axis: [0, 0, 1], d: 11, label: "Φ11 螺栓孔（z=147，★75）" });
+    // registry 局部：X=排 ±20.5（面B 宽 41.01）、Y=高 ±102.5、Z=片深 ±34.1
+    // 2×Φ11 在面B（贴前面板，孔轴=片深）：孔心 x=24.25−20.5=3.75、y=72/147−102.5
+    for (const [hy, nm] of [[-30.5, "Φ11 竖向调节孔（z=72）"], [44.5, "Φ11 螺栓孔（z=147）"]])
+      out.push({ pos: [3.75, hy, -32.4], axis: [0, 0, -1], d: 11, label: nm });
   } else if (code === "ZP3181") {
-    // 套孔 4 行（从套底 20/170/320/470 → 局部 z −225/−75/75/225），x=±30，Φ12
+    // 套孔 4 行（套底+20/170/320/470 → 局部 z −225/−75/75/225），x=±30，Φ12，腹板面 y=−46
     for (const z of [-225, -75, 75, 225])
       for (const sx of [-30, 30])
-        out.push({ pos: [sx, 26, z], axis: [0, 1, 0], d: 12,
+        out.push({ pos: [sx, -46, z], axis: [0, -1, 0], d: 12,
                    label: `套孔 Φ12（x=${sx}，套底+${z + 245}）` });
   } else if (code === "ZP1110") {
-    // Φ12 套孔 ×4：世界 z=127/202 → 局部（盒中心 100.5）26.5/101.5，x=±30
-    for (const z of [26.5, 101.5])
+    // Φ12 套孔 ×4：孔轴沿片深；registry 放置中心 = 底脚堆叠中心+24 ⇒ 孔 z 局部 = 127−124.5 / 202−124.5
+    for (const z of [2.5, 77.5])
       for (const sx of [-30, 30])
         out.push({ pos: [sx, 60, z], axis: [0, 1, 0], d: 12,
-                   label: `Φ12 套孔（x=${sx}，z=${100.5 + z}）` });
+                   label: `Φ12 套孔（x=${sx}，世界 z=${124.5 + z}）` });
   } else if (code.startsWith("HB2002") && code !== "HB2002_H") {
-    // 端孔 ×2（端板中心，孔轴沿排 = 局部 Y）
+    // 端孔 ×2：孔轴沿排（长螺栓贯穿两斜撑端孔+柱腿）；registry X=长 ±L/2，孔距 = L−50
     for (const ex of [-1, 1])
-      out.push({ pos: [ex * (L / 2 + 1.5), 20, -3], axis: [0, 1, 0], d: 10,
+      out.push({ pos: [ex * (L / 2 - 25), 0, 0], axis: [1, 0, 0], d: 10,
                  label: `端孔 Φ10（${ex < 0 ? "低" : "高"}端，长螺栓贯穿）` });
   }
-  // LB8020 / 横撑 / 垫板 / 顶件：无已验证孔位数据 → 不出标记
+  // LB8020（挂片已烘焙）/ 横撑 / 垫板：无独立孔位标记
   return out;
 }
 
@@ -92,6 +92,46 @@ const DIY_OK = (code) => !/^(BOLT|WASHER|NUT)$/.test(code);
 /* ============================================================ 创建 DIY 控制器 */
 export function createDiy(core, ui) {
   let active = false;
+  let regFullData = null;
+  const regGeoCache = new Map();
+  async function ensureRegistry() {
+    if (regFullData) return;
+    regFullData = await (await fetch("./registry.json")).json();
+  }
+  function decodeRegistry(entry) {
+    const bin = window.atob(entry.P64);
+    const n = bin.length / 4;
+    const pv = new Int32Array(n);
+    for (let i = 0; i < n; i++)
+      pv[i] = (bin.charCodeAt(i*4) | bin.charCodeAt(i*4+1) << 8 |
+               bin.charCodeAt(i*4+2) << 16 | bin.charCodeAt(i*4+3) << 24);
+    const q = entry.quant || 0.1;
+    const P = new Float32Array(n);
+    for (let i = 0; i < n; i++) P[i] = pv[i] * q;
+    const fb = window.atob(entry.F64);
+    const fn = fb.length / 4;
+    /* ★ 索引必须 UNSIGNED 类型：Int32Array 索引 → drawElements gl.INT 非法 → 整网格静默不画
+     *   （CPU raycast 正常，所以只有"拾取得到但看不见"这种诡异现象） */
+    const fv = new Uint32Array(fn);
+    for (let i = 0; i < fn; i++)
+      fv[i] = (fb.charCodeAt(i*4) | fb.charCodeAt(i*4+1) << 8 |
+               fb.charCodeAt(i*4+2) << 16 | fb.charCodeAt(i*4+3) << 24);
+    const g = new THREE.BufferGeometry();
+    g.setAttribute("position", new THREE.BufferAttribute(P, 3));
+    g.setIndex(new THREE.BufferAttribute(fv, 1));
+    g.computeVertexNormals();
+    return g;
+  }
+  /** DIY 主角/ghost 一律用全精度 CAD 实体网格（可用的码） */
+  function diyGeo(code) {
+    if (regFullData && regFullData[code]) {
+      if (!regGeoCache.has(code)) regGeoCache.set(code, decodeRegistry(regFullData[code]));
+      return { geo: regGeoCache.get(code), fromCAD: true };
+    }
+    const it0 = core.instances.get(code)?.list[0];
+    const L = it0?.geoKey ? +it0.geoKey.slice(3) : 0;
+    return { geo: core.buildCodeGeo(code, L).geo, fromCAD: false };
+  }
   let part = null;                 // 特写主角（Group）
   let partCode = null, partId = -1, partStartPos = null, partStartEuler = null;
   let holeMarkers = [];            // { mesh, def, boltGroup, headFlip }
@@ -130,18 +170,23 @@ export function createDiy(core, ui) {
   }
 
   /* ------------------------------------------------------------ 进入 / 退出 */
-  function enter(code, instanceId) {
+  async function enter(code, instanceId) {
     if (!DIY_OK(code)) { alert("紧固件是附件，不进 DIY 特写。请选柱/梁/挂片/斜撑/底脚等结构件。"); return; }
     if (active) exit();
+    await ensureRegistry();
     const rec = core.instances.get(code);
     const it = rec.list[instanceId];
     partCode = code; partId = instanceId;
     partStartPos = new THREE.Vector3(it.x, it.y, it.z);
     partStartEuler = new THREE.Euler(it.rx * D2R, it.ry * D2R, it.rz * D2R, "XYZ");
 
-    /* 主角：按真实位姿摆（DIY 坐标 = 世界 − 起点位） */
+    /* 主角：全精度 CAD 实体网格（R-19/R-20 接盘），按真实位姿摆 */
     const L = it.geoKey ? +it.geoKey.slice(3) : 0;
-    const { geo, mats } = core.buildCodeGeo(code, L);
+    const { geo: geoP, mats: matsP } = core.buildCodeGeo(code, L);
+    const dg = diyGeo(code);
+    const geo = dg.fromCAD ? dg.geo : geoP;
+    /* ★ 单材质（数组材质+无 groups = 拾取永不命中） */
+    const mats = dg.fromCAD ? new THREE.MeshLambertMaterial({ color: 0xd88a3a, side: THREE.DoubleSide }) : matsP;
     part = new THREE.Group();
     const body = new THREE.Mesh(geo, mats);
     part.add(body);
@@ -157,7 +202,7 @@ export function createDiy(core, ui) {
     scene.add(grid); dyn.push(grid);
 
     buildGhosts();
-    buildHoles(code, L);
+    buildHoles(code, L);   // L 仅柱段用（孔网数量）
 
     /* 相机：取景主角 */
     const ctr = new THREE.Vector3(0, 0, 0);
@@ -178,6 +223,7 @@ export function createDiy(core, ui) {
     resize();
     active = true;
     animate();
+    diyView("iso");
     openXform();
     wireHoleList();
   }
@@ -203,7 +249,8 @@ export function createDiy(core, ui) {
       const rec = core.instances.get(code2);
       if (!rec || !rec.list[id]) return;
       const it = rec.list[id];
-      const m = new THREE.Mesh(rec.mesh.geometry, ghostMat);
+      const dg = diyGeo(code2);
+      const m = new THREE.Mesh(dg.fromCAD ? dg.geo : rec.mesh.geometry, ghostMat);
       const e = new THREE.Euler(it.rx * D2R, it.ry * D2R, it.rz * D2R, "XYZ");
       m.quaternion.setFromEuler(e);
       /* ★ DIY 场景统一用世界坐标（part/相机/ghost 同一空间）——
@@ -247,12 +294,7 @@ export function createDiy(core, ui) {
         const col = findCol(cx, p.y);
         if (col) for (const [c2, i] of stackIds(col)) addGhost(c2, i, "立柱段");
       }
-      const brRec = core.instances.get("LP0101");
-      brRec.list.forEach((q, i) => {
-        if (Math.abs(q.y - p.y) < 1 && Math.abs((q.z - 42) - p.z) < 2 &&
-            (Math.abs(q.x - (p.x - bay / 2 + 30)) < 2 || Math.abs(q.x - (p.x + bay / 2 - 30)) < 2))
-          addGhost("LP0101", i, "挂片");
-      });
+      /* 挂片已烘焙进 registry 梁网格（背靠背成对跨骑梁端），库里无独立实例 */
     } else if (partCode.startsWith("HB2002")) {
       // 斜撑 → 所在榀片两柱全套
       const fr = wh.braces.find(b2 => Math.abs(b2.y - p.y) < 2 && Math.abs(b2.z - (partStartPos.z)) < 2);
@@ -326,7 +368,7 @@ export function createDiy(core, ui) {
     holeMarkers.forEach((h, i) => {
       const row = document.createElement("div");
       row.className = "irow hole-row";
-      row.innerHTML = `<span>${i + 1}</span><b style="font-weight:400;flex:1">${h.def.label}</b>`;
+      row.innerHTML = `<span>${i + 1}</span><b style="font-weight:400;flex:1">${h.boltGroup ? "●" : "○"} ${h.def.label}</b>`;
       const btn = document.createElement("button");
       btn.className = "holebtn";
       btn.textContent = h.boltGroup ? "拆螺栓" : "装螺栓";
@@ -518,6 +560,25 @@ export function createDiy(core, ui) {
   addEventListener("resize", () => { if (active) resize(); });
 
   /* ------------------------------------------------------------ 工具栏按钮 */
+  /* 视角预设：正视（沿片深）/ 侧视（沿排）/ 轴测 —— 产品化操作 */
+  function diyView(kind) {
+    if (!part) return;
+    const bb = new THREE.Box3().setFromObject(part);
+    const size = bb.getSize(new THREE.Vector3()).length();
+    const d = Math.max(size * 1.6, 500);
+    const c = part.position.clone();
+    const P = {
+      front:  [0, 0, d],         // 沿片深看（面B/孔位正对）
+      side:   [d, 0, 0],         // 沿排看（面A/腿侧）
+      iso:    [d * 0.75, -d * 0.75, d * 0.55],
+    }[kind];
+    camera.position.set(c.x + P[0], c.y + P[1], c.z + P[2]);
+    controls.target.copy(c);
+    controls.update();
+  }
+  $("#diyViewFront").addEventListener("click", () => diyView("front"));
+  $("#diyViewSide").addEventListener("click", () => diyView("side"));
+  $("#diyViewIso").addEventListener("click", () => diyView("iso"));
   $("#diyExit").addEventListener("click", exit);
   $("#diyApply").addEventListener("click", () => {
     if (!part) return;
