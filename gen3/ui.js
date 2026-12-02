@@ -21,6 +21,7 @@ import * as THREE from "three";
 import { createFloatingPanel, numberRow } from "./panels.js";
 import { CODE_NAME } from "./core.js";
 import { getRules } from "./rules.js";
+import { pushUndo } from "./undo.js";
 
 const $ = (s) => document.querySelector(s);
 
@@ -219,6 +220,9 @@ export function installUI(core, diy, materials) {
     if (now - _propLastT < 80) return;      // 拖动时 12 次/秒，不每帧重建 DOM（丢焦点）
     _propLastT = now;
     openPropPanel();
+    /* 【2026-12-02 用户需求】主场景选中构件的详情面板也要实时更新坐标 */
+    if (selected && selected.kind === "comp" && $("#panel").classList.contains("open"))
+      openInfoPanel(selected.code, selected.instanceId, false);
   }
 
   function openPropPanel() {
@@ -331,9 +335,35 @@ export function installUI(core, diy, materials) {
       body.appendChild(numberRow("X", s.x, { step: 10, unit: "mm", onChange: (v) => apply(v, s.y, s.z) }));
       body.appendChild(numberRow("Y", s.y, { step: 10, unit: "mm", onChange: (v) => apply(s.x, v, s.z) }));
       body.appendChild(numberRow("Z", s.z, { step: 10, unit: "mm", onChange: (v) => apply(s.x, s.y, v) }));
+      /* 【2026-12-02 用户需求】移动 / 删除 / 复制 三按钮 */
+      const btnRow = document.createElement("div");
+      btnRow.className = "btnrow";
+      const mkBtn = (txt, fn, cls = "holebtn") => {
+        const b = document.createElement("button");
+        b.className = cls; b.textContent = txt;
+        b.addEventListener("click", () => fn());
+        btnRow.appendChild(b);
+        return b;
+      };
+      mkBtn("✂ 复制", () => {
+        const r = core.copyInstance(o.code, o.instanceId);
+        pushUndo({ label: `复制 ${o.code}`,
+          undo: () => { const rec = core.instances.get(o.code);
+            core.removeInstance(o.code, rec.list.length - 1); },
+          redo: () => core.copyInstance(o.code, o.instanceId) });
+        clearSelection();
+      });
+      mkBtn("✕ 删除", () => {
+        const snap = core.removeInstance(o.code, o.instanceId);
+        pushUndo({ label: `删除 ${o.code}`,
+          undo: () => core.restoreInstance(snap),
+          redo: () => core.removeInstance(snap.code, snap.i) });
+        clearSelection();
+      }, "dangerbtn");
+      body.appendChild(btnRow);
       const info = document.createElement("div");
       info.className = "pnote";
-      info.textContent = "也可按住右键拖动（沿水平面滑移，Z 不变）。该实例同时是临时旋转轴心。";
+      info.textContent = "移动 = 按住右键拖动（水平面滑移）或上方坐标直接填值；Ctrl+Z 撤销。该实例同时是临时旋转轴心。";
       body.appendChild(info);
     }
     propCtrl.show();
@@ -463,12 +493,23 @@ export function installUI(core, diy, materials) {
 
   function onRightUp() {
     if (_rightState && _rightState.moved && _rightState.imported) {
+      const st = _rightState;
+      const end = st.imported.root.position.clone();
+      pushUndo({ label: "移动导入物料",
+        undo: () => { st.imported.root.position.copy(st.imported.startPos); },
+        redo: () => { st.imported.root.position.copy(end); } });
       openPropPanel();
       _rightState = null;
       return;
     }
     if (_rightState && _rightState.moved && _rightState.hit.type === "comp") {
       /* 松手后才允许轴心跟随（拖动期间相机锁死 —— R-15 铁律②） */
+      const st = _rightState;
+      const it = core.instances.get(st.hit.code).list[st.hit.instanceId];
+      const end = { x: it.x, y: it.y, z: it.z };
+      pushUndo({ label: `移动 ${st.hit.code}#${st.hit.instanceId}`,
+        undo: () => core.setInstancePos(st.hit.code, st.hit.instanceId, st.startPos.x, st.startPos.y, st.startPos.z),
+        redo: () => core.setInstancePos(st.hit.code, st.hit.instanceId, end.x, end.y, end.z) });
       followPivot();
       openPropPanel();
     }

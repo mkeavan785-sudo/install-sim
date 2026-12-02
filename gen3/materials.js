@@ -19,7 +19,7 @@
 import * as THREE from "three";
 import { CODE_NAME } from "./core.js";
 import { getRules } from "./rules.js";
-import { drawingOf } from "./modules.js";
+import { drawingOf, buildUnderstanding } from "./modules.js";
 
 const $ = (s) => document.querySelector(s);
 
@@ -338,6 +338,11 @@ export function createMaterials(core, diy) {
         det.className = "matDetail";
         const dg = drawingOf(code);
         const holes = R.holes[code] || [];
+        /* 理解与反馈（与 DIY 展板共享 localStorage） */
+        const und = buildUnderstanding(code, R, { fromCAD: !!(regDec && regDec[code]) });
+        const fbK = "gen3_diy_feedback_" + code;
+        let fbs = [];
+        try { fbs = JSON.parse(localStorage.getItem(fbK)) || []; } catch {}
         const b2 = new THREE.Box3().setFromObject(new THREE.Mesh(itemGeo(core, code)));
         const s2 = b2.getSize(new THREE.Vector3());
         det.innerHTML =
@@ -352,7 +357,21 @@ export function createMaterials(core, diy) {
           `<button class="imp">导入场景</button></div>` +
           `<div class="matImport2">` +
           `<button class="grab" draggable="true" title="按住拖到 3D 场景里松手，即放一件">✋ 拖拽单件入场景</button>` +
-          `<button class="diyv" title="进入 DIY 特写（可分解修缮）">🔧 DIY 特写</button></div>`;
+          `<button class="diyv" title="进入 DIY 特写（可分解修缮）">🔧 DIY 特写</button></div>` +
+          /* 【2026-12-02 用户需求】理解和反馈在物料库每个构件下也有一份
+             （与 DIY 展板共享 localStorage，同一事实只写一遍） */
+          `<details class="undfb"><summary>🧠 AI 建模理解 / 我的反馈</summary>` +
+          `<div class="psec">AI 理解（具体到模块尺寸出处，可编辑纠正）</div>` +
+          `<textarea class="undTa" style="min-height:120px">${und.replace(/</g, "&lt;")}</textarea>` +
+          `<div style="display:flex;gap:4px;margin:4px 0">` +
+          `<button class="usave holebtn" style="flex:1">保存理解</button>` +
+          `<button class="ureset holebtn" style="flex:1">还原 AI 版</button></div>` +
+          `<div class="psec">反馈（持久，刷新不消除）</div>` +
+          `<textarea class="fbTa" placeholder="写你对这个构件结构的纠正……"></textarea>` +
+          `<button class="fbadd holebtn" style="width:100%;margin-top:4px">追加反馈</button>` +
+          `<div class="fbList2">${fbs.map((f2) =>
+            `<div class="fbrow"><span class="fbts">${f2.ts}</span><div class="fbtxt">${f2.text.replace(/</g, "&lt;").replace(/\n/g, "<br>")}</div></div>`).join("") || '<div class="pnote">（暂无）</div>'}</div>` +
+          `</details>`;
         item.appendChild(det);
         item.addEventListener("click", (e) => {
           if (e.target.tagName === "BUTTON" || e.target.tagName === "INPUT") return;
@@ -374,6 +393,26 @@ export function createMaterials(core, diy) {
         det.querySelector(".diyv").addEventListener("click", (e) => {
           e.stopPropagation();
           if (diy) { close(); diy.enter(code, -1); }     // -1 = 虚拟样本
+        });
+        /* 理解/反馈接线（共享 DIY 的 localStorage 键） */
+        const ukK = "gen3_diy_understand_" + code;
+        det.querySelector(".usave").addEventListener("click", () => {
+          localStorage.setItem(ukK, det.querySelector(".undTa").value);
+          det.querySelector(".usave").textContent = "✓ 已保存";
+        });
+        det.querySelector(".ureset").addEventListener("click", () => {
+          localStorage.removeItem(ukK);
+          det.querySelector(".undTa").value = und;
+        });
+        det.querySelector(".fbadd").addEventListener("click", () => {
+          const ta = det.querySelector(".fbTa");
+          const text = ta.value.trim();
+          if (!text) return;
+          fbs.push({ ts: new Date().toLocaleString(), text });
+          localStorage.setItem(fbK, JSON.stringify(fbs));
+          ta.value = "";
+          det.querySelector(".fbList2").innerHTML = fbs.map((f2) =>
+            `<div class="fbrow"><span class="fbts">${f2.ts}</span><div class="fbtxt">${f2.text.replace(/</g, "&lt;").replace(/\n/g, "<br>")}</div></div>`).join("");
         });
         det.querySelector(".grab").addEventListener("dragstart", (e) => {
           e.dataTransfer.setData("text/plain", "import:" + code);

@@ -33,7 +33,8 @@ import {
 } from "./parts.js";
 import { CODE_NAME } from "./core.js";
 import { getRules } from "./rules.js";
-import { decompDefs, hasDecomp, drawingOf } from "./modules.js";
+import { decompDefs, hasDecomp, drawingOf, buildUnderstanding } from "./modules.js";
+import { pushUndo } from "./undo.js";
 
 const $ = (s) => document.querySelector(s);
 const D2R = Math.PI / 180;
@@ -109,6 +110,13 @@ export function createDiy(core, ui) {
   let dragPlane = null, dragStart = null, dragging = false, dragPos0 = null;
   let dragTarget = null;           // "part" | {kind:"module",i} | {kind:"sphere",i}
   let snapOn = true;
+  /* ---- 变换 Gizmo / 开孔工具（2026-12-02 用户需求：选中结构出现旋转/移动轴，
+   *      开孔工具点板面生成孔位，孔位可选装螺栓螺母——非面板僵化控制） ---- */
+  let gizmo = null;                // { group, obj }（挂在选中对象上，局部轴跟随）
+  let gizmoMode = "move";          // "move" | "rotate"
+  let holeTool = false;            // 开孔工具开关
+  let gizmoDrag = null;            // { kind:"move"|"rot", axis, obj, t0, angle0, plane }
+  let holeToolDown = null;         // 开孔：down 时的命中（up 未拖动才落孔）
 
   /* ---- 模型修正模式状态 ---- */
   let modifyMode = false;
@@ -211,6 +219,7 @@ export function createDiy(core, ui) {
     openXform();
     wireHoleList();
     buildRightTabs();
+    refreshGizmo();          // ★ 选中即出现移动/旋转轴（用户需求：非面板僵化控制）
 
     /* 【★ 确认过的修正自动应用】用户按过「✓确认修正」的码，进入即生效 */
     const fx = loadFixes()[code];
@@ -230,6 +239,7 @@ export function createDiy(core, ui) {
     dyn = [];
     holeMarkers = []; ghosts = []; part = null; body = null; selHole = -1;
     modifyMode = false; modules = []; selModule = -1;
+    detachGizmo(); holeTool = false; $("#diyHoleTool").classList.remove("on");
     const dd = $("#diyDims"); if (dd) dd.style.display = "none";
   }
 
@@ -297,6 +307,7 @@ export function createDiy(core, ui) {
       const mat = new THREE.MeshLambertMaterial({ color: m.def.color, transparent: true, opacity: 0.94 });
       m.mesh = new THREE.Mesh(g, mat);
       m.mesh.position.set(...m.def.curPos);
+      if (m.def.curRot) m.mesh.quaternion.setFromEuler(new THREE.Euler(...m.def.curRot));
       m.mesh.userData.moduleIdx = modules.indexOf(m);
       /* 黑色棱线（三维软件建模观感） */
       if (m.edge) { part.remove(m.edge); m.edge.geometry.dispose(); }
@@ -336,7 +347,10 @@ export function createDiy(core, ui) {
     });
     if (i >= 0) { openModulePanel(i); updateDims(i); }
     else { const dd = $("#diyDims"); if (dd) dd.style.display = "none"; openXform(); }
+    refreshGizmo();
   }
+  /* 修正模式开关后也要刷新 gizmo */
+  const _origToggleModify = toggleModify;
 
   /** 选中模块的「建模控制键」面板：位置步进/数值 + 尺寸可改 */
   function openModulePanel(i) {
@@ -367,7 +381,14 @@ export function createDiy(core, ui) {
       for (const [txt, dv] of [["−" + step, -step], ["+" + step, step]]) {
         const b = document.createElement("button");
         b.className = "rotbtn"; b.textContent = txt;
-        b.addEventListener("click", () => { set(get() + dv); openModulePanel(i); updateDims(i); });
+        b.addEventListener("click", () => {
+          const before = get();
+          set(before + dv);
+          pushUndo({ label: "模块步进",
+            undo: () => { set(before); rebuildModuleMeshes(); },
+            redo: () => { set(before + dv); rebuildModuleMeshes(); } });
+          openModulePanel(i); updateDims(i);
+        });
         row.appendChild(b);
       }
       return row;
@@ -610,7 +631,14 @@ export function createDiy(core, ui) {
   }
   function toggleBolt(i) {
     const h = holeMarkers[i];
-    if (h.boltGroup) { part.remove(h.boltGroup); h.boltGroup = null; return; }
+    if (h.boltGroup) {
+      const grp = h.boltGroup;
+      part.remove(grp); h.boltGroup = null;
+      pushUndo({ label: "拆螺栓",
+        undo: () => { part.add(grp); h.boltGroup = grp; },
+        redo: () => { part.remove(grp); h.boltGroup = null; } });
+      return;
+    }
     const grp = new THREE.Group();
     const a = new THREE.Vector3(...h.def.axis).normalize().multiplyScalar(h.headFlip ? -1 : 1);
     const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), a);
@@ -640,6 +668,9 @@ export function createDiy(core, ui) {
     }
     part.add(grp);
     h.boltGroup = grp;
+    pushUndo({ label: "装螺栓",
+      undo: () => { part.remove(grp); h.boltGroup = null; },
+      redo: () => { part.add(grp); h.boltGroup = grp; } });
   }
 
   let selHole = -1;
@@ -671,7 +702,72 @@ export function createDiy(core, ui) {
     }
   });
 
-  /* ------------------------------------------------------------ 变换面板（整件位姿） */
+  /* ============================================================ 变换 Gizmo
+   * 三维软件式操作：选中结构 → 出现三色移动箭头 / 三色旋转圆环（局部轴跟随），
+   * 拖箭头沿轴移动、拖环绕轴旋转 —— 取代"面板填数字"的僵化控制（数字面板保留作微调）。 */
+  const GIZ_AXES = [[1, 0, 0, 0xff5555, "X"], [0, 1, 0, 0x55cc55, "Y"], [0, 0, 1, 0x5599ff, "Z"]];
+
+  function detachGizmo() {
+    if (gizmo) { gizmo.group.parent?.remove(gizmo.group); gizmo = null; gizmoTarget = null; }
+  }
+  let gizmoTarget = null;
+
+  function attachGizmo(obj, target) {
+    detachGizmo();
+    if (!obj) return;
+    const group = new THREE.Group();
+    group.renderOrder = 999;                          // ★ 最后绘制：防止被透明模块覆盖
+    for (const [x, y, z, col] of GIZ_AXES) {
+      const dir = new THREE.Vector3(x, y, z);
+      const mk = () => new THREE.MeshBasicMaterial({ color: col, transparent: true,
+        opacity: 0.92, depthTest: false, depthWrite: false, side: THREE.DoubleSide });
+      if (gizmoMode === "move") {
+        const line = new THREE.Mesh(new THREE.CylinderGeometry(2.2, 2.2, 150, 6), mk());
+        line.position.copy(dir.clone().multiplyScalar(75));
+        line.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
+        const cone = new THREE.Mesh(new THREE.ConeGeometry(10, 28, 10), mk());
+        cone.position.copy(dir.clone().multiplyScalar(164));
+        cone.quaternion.copy(line.quaternion);
+        line.userData.gizmoAxis = dir.clone();
+        cone.userData.gizmoAxis = dir.clone();
+        line.renderOrder = 999; cone.renderOrder = 999;
+        group.add(line, cone);
+      } else {
+        const ring = new THREE.Mesh(new THREE.TorusGeometry(100, 4, 6, 42), mk());
+        ring.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), dir);
+        ring.userData.gizmoAxis = dir.clone();
+        ring.renderOrder = 999;
+        group.add(ring);
+      }
+    }
+    obj.add(group);
+    gizmo = { group, obj };
+    gizmoTarget = target;
+  }
+
+  /** 把 Gizmo 挂到当前选中目标（模块优先，否则整件） */
+  function refreshGizmo() {
+    if (selModule >= 0 && modules[selModule]?.mesh)
+      attachGizmo(modules[selModule].mesh, { kind: "module", i: selModule });
+    else if (part && !modifyMode)
+      attachGizmo(body, { kind: "part" });
+    else detachGizmo();
+  }
+
+  /** 光射线与轴线最近点参数（Gizmo 拖动数学：取 t = 轴上参数） */
+  function rayAxisParam(ray, origin, axisW) {
+    const w0 = origin.clone().sub(ray.origin);
+    const a = ray.direction.dot(ray.direction);      // =1 归一
+    const b = ray.direction.dot(axisW);
+    const c = axisW.dot(axisW);
+    const d = ray.direction.dot(w0);
+    const e = axisW.dot(w0);
+    const den = a * c - b * b;
+    if (Math.abs(den) < 1e-6) return 0;
+    return (b * d - c * e) / den;                    // axis 参数 t
+  }
+
+    /* ------------------------------------------------------------ 变换面板（整件位姿） */
   function openXform() {
     const p = part.position;
     const bodyEl = $("#diyXform");
@@ -778,6 +874,53 @@ export function createDiy(core, ui) {
 
   renderer.domElement.addEventListener("pointerdown", (e) => {
     if (!active || e.button !== 0) return;
+    /* 【① Gizmo 优先】拖移动箭头/旋转圆环 */
+    if (gizmo) {
+      const r = renderer.domElement.getBoundingClientRect();
+      ndc.x = ((e.clientX - r.left) / r.width) * 2 - 1;
+      ndc.y = -((e.clientY - r.top) / r.height) * 2 + 1;
+      ray.setFromCamera(ndc, camera);
+      const hits = ray.intersectObjects(gizmo.group.children, false);
+      if (hits.length) {
+        const axisL = hits[0].object.userData.gizmoAxis.clone();
+        const objWQ = gizmo.obj.getWorldQuaternion(new THREE.Quaternion());
+        const axisW = axisL.clone().applyQuaternion(objWQ).normalize();
+        const objWPos = gizmo.obj.getWorldPosition(new THREE.Vector3());
+        if (gizmoMode === "move") {
+          const t0 = rayAxisParam(ray, objWPos, axisW);
+          gizmoDrag = { kind: "move", axisL, axisW, obj: gizmo.obj, target: gizmoTarget,
+            t0, origin0: objWPos.clone() };
+        } else {
+          /* 旋转：光射到 ⊥ 轴且过中心的平面，量角度 */
+          const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(axisW, objWPos);
+          const p = new THREE.Vector3();
+          if (ray.ray.intersectPlane(plane, p)) {
+            const ang0 = Math.atan2(
+              p.clone().sub(objWPos).projectOnPlane(axisW).dot(
+                new THREE.Vector3(0, 0, 1).cross(axisW).lengthSq() > 0
+                  ? new THREE.Vector3(0, 1, 0).cross(axisW).normalize() : new THREE.Vector3(1, 0, 0)),
+              p.clone().sub(objWPos).projectOnPlane(axisW).dot(
+                axisW.clone().cross(new THREE.Vector3(0, 1, 0)).lengthSq() > 0.01
+                  ? axisW.clone().cross(new THREE.Vector3(0, 1, 0)).normalize()
+                  : new THREE.Vector3(1, 0, 0).cross(axisW).normalize()));
+            gizmoDrag = { kind: "rot", axisL, axisW, obj: gizmo.obj, target: gizmoTarget,
+              plane, center: objWPos.clone(), ang0 };
+          }
+        }
+        dragging = true; controls.enabled = false;
+        e.preventDefault();
+        return;
+      }
+    }
+    /* 【② 开孔工具】down 记录命中，up 未拖动才落孔（避免误拖） */
+    if (holeTool) {
+      const hit = pickAt(e);
+      if (hit && (hit.type === "module" || hit.type === "part")) {
+        holeToolDown = { e: { clientX: e.clientX, clientY: e.clientY } };
+        e.preventDefault();
+        return;
+      }
+    }
     const hit = pickAt(e);
     if (hit && hit.type === "hole") { selectHole(hit.idx); return; }
     if (hit && hit.type === "sphere") {
@@ -831,10 +974,48 @@ export function createDiy(core, ui) {
   renderer.domElement.addEventListener("pointermove", (e) => {
     if (!active || !dragging) return;
     eventNdc(e);
-    if (Math.abs(ray.ray.direction.z) < 1e-4 && dragTarget.kind !== "sphere") return;
+    if (gizmoDrag) {
+      if (gizmoDrag.kind === "move") {
+        const t = rayAxisParam(ray, gizmoDrag.origin0, gizmoDrag.axisW);
+        const deltaW = gizmoDrag.axisW.clone().multiplyScalar(t - gizmoDrag.t0);
+        const dL = worldDeltaToLocal(deltaW);
+        if (gizmoDrag.target.kind === "module") {
+          const m = modules[gizmoDrag.target.i];
+          if (!m.def.curPos0) m.def.curPos0 = [...m.def.curPos];
+          m.def.curPos = m.def.curPos0.map((v, k) => v + dL.getComponent(k));
+          m.mesh.position.set(...m.def.curPos);
+          if (m.edge) m.edge.position.set(...m.def.curPos);
+          updateDims(gizmoDrag.target.i);
+        } else {
+          if (!gizmoDrag.pos0) gizmoDrag.pos0 = part.position.clone();
+          part.position.copy(gizmoDrag.pos0).add(deltaW);
+        }
+      } else {
+        const p = new THREE.Vector3();
+        if (!ray.ray.intersectPlane(gizmoDrag.plane, p)) return;
+        const v = p.clone().sub(gizmoDrag.center);
+        const ang = Math.atan2(
+          v.dot(gizmoDrag.axisW.clone().cross(new THREE.Vector3(0, 0, 1)).normalize()),
+          v.dot(gizmoDrag.axisW.clone().cross(new THREE.Vector3(0, 1, 0)).normalize()));
+        const dq = ang - gizmoDrag.ang0;
+        const q = new THREE.Quaternion().setFromAxisAngle(gizmoDrag.axisW, dq);
+        if (gizmoDrag.target.kind === "module") {
+          const m = modules[gizmoDrag.target.i];
+          if (!m.def.curRot0) m.def.curRot0 = m.mesh.quaternion.clone();
+          m.mesh.quaternion.copy(gizmoDrag.curRot0 || m.def.curRot0).premultiply(
+            new THREE.Quaternion().setFromAxisAngle(gizmoDrag.axisL, dq));
+        } else {
+          if (!gizmoDrag.q0) gizmoDrag.q0 = part.quaternion.clone();
+          part.quaternion.copy(gizmoDrag.q0).premultiply(q);
+        }
+      }
+      return;
+    }
+    if (Math.abs(ray.ray.direction.z) < 1e-4 && dragTarget && dragTarget.kind !== "sphere") return;
     const p = new THREE.Vector3();
     if (!ray.ray.intersectPlane(dragPlane, p)) return;
     const deltaW = p.clone().sub(dragStart);
+    if (!dragTarget) return;
     if (dragTarget.kind === "module") {
       const m = modules[dragTarget.idx];
       const dL = worldDeltaToLocal(deltaW);
@@ -855,15 +1036,115 @@ export function createDiy(core, ui) {
   });
 
   renderer.domElement.addEventListener("pointerup", (e) => {
+    /* 【Gizmo 收尾】位姿变更入撤销栈 */
+    if (gizmoDrag) {
+      const gd = gizmoDrag;
+      if (gd.kind === "move") {
+        if (gd.target.kind === "module") {
+          const m = modules[gd.target.i];
+          const end = [...m.def.curPos];
+          pushUndo({ label: "移动模块",
+            undo: () => { m.def.curPos = [...gd.pos0 || m.def.curPos0]; rebuildModuleMeshes(); },
+            redo: () => { m.def.curPos = end; rebuildModuleMeshes(); } });
+          delete m.def.curPos0;
+        } else if (gd.pos0) {
+          const end = part.position.clone();
+          pushUndo({ label: "移动构件",
+            undo: () => part.position.copy(gd.pos0),
+            redo: () => part.position.copy(end) });
+        }
+      } else {
+        if (gd.target.kind === "module") {
+          const m = modules[gd.target.i];
+          const endQ = m.mesh.quaternion.clone();
+          const q0 = gd.curRot0 || m.def.curRot0;
+          m.def.curRot = new THREE.Euler().setFromQuaternion(endQ, "XYZ").toArray().slice(0, 3);
+          pushUndo({ label: "旋转模块",
+            undo: () => { m.mesh.quaternion.copy(q0); },
+            redo: () => m.mesh.quaternion.copy(endQ) });
+        } else if (gd.q0) {
+          const endQ = part.quaternion.clone();
+          pushUndo({ label: "旋转构件",
+            undo: () => part.quaternion.copy(gd.q0),
+            redo: () => part.quaternion.copy(endQ) });
+        }
+      }
+      gizmoDrag = null;
+      dragging = false; controls.enabled = true;
+      return;
+    }
+    /* 【开孔工具落孔】down↔up 位移 < 4px 才算点选 */
+    if (holeTool && holeToolDown) {
+      const moved = Math.hypot(e.clientX - holeToolDown.e.clientX, e.clientY - holeToolDown.e.clientY) < 4;
+      holeToolDown = null;
+      if (moved) {
+        const r = renderer.domElement.getBoundingClientRect();
+        ndc.x = ((e.clientX - r.left) / r.width) * 2 - 1;
+        ndc.y = -((e.clientY - r.top) / r.height) * 2 + 1;
+        ray.setFromCamera(ndc, camera);
+        const targets = modifyMode
+          ? modules.filter(m => m.mesh).map(m => m.mesh)
+          : [body];
+        const hits = ray.intersectObjects(targets, false);
+        if (hits.length) {
+          const o = hits[0].object;
+          const nWorld = hits[0].face.normal.clone().transformDirection(o.matrixWorld);
+          const partQI = part.quaternion.clone().invert();
+          const axis = nWorld.applyQuaternion(partQI).normalize();      // part 局部孔轴（朝外）
+          const pos = part.worldToLocal(hits[0].point.clone()).add(axis.clone().multiplyScalar(2));
+          const def = { pos: [pos.x, pos.y, pos.z], axis: [axis.x, axis.y, axis.z],
+                        d: 11, label: "自定义孔（开孔工具）", custom: true };
+          const m = new THREE.Mesh(new THREE.TorusGeometry(9, 1.6, 8, 24),
+            new THREE.MeshBasicMaterial({ color: 0xff9c35 }));
+          m.position.set(...def.pos).addScaledVector(new THREE.Vector3(...def.axis), 2);
+          m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1),
+            new THREE.Vector3(...def.axis).normalize());
+          m.userData.holeIdx = holeMarkers.length;
+          part.add(m);
+          holeMarkers.push({ mesh: m, def, boltGroup: null, headFlip: false });
+          const idx = holeMarkers.length - 1;
+          pushUndo({ label: "开孔",
+            undo: () => { part.remove(m); holeMarkers.splice(idx, 1); wireHoleList(); },
+            redo: () => { part.add(m); holeMarkers.splice(idx, 0, { mesh: m, def, boltGroup: null, headFlip: false }); wireHoleList(); } });
+          wireHoleList();
+          toast2("已开孔（橙色标记）——点击标记即可装螺栓螺母");
+        }
+      }
+      return;
+    }
     if (dragging) {
       dragging = false;
       controls.enabled = true;
-      if (dragTarget.kind === "part") snapZ();
-      if (dragTarget.kind === "module") openModulePanel(dragTarget.idx);
-      if (dragTarget.kind === "sphere") updateDims(dragTarget.mod);
+      if (dragTarget) {
+        if (dragTarget.kind === "part") {
+          snapZ();
+          if (!part.position.equals(dragTarget.posStart)) {
+            const end = part.position.clone();
+            pushUndo({ label: "移动构件",
+              undo: () => part.position.copy(dragTarget.posStart),
+              redo: () => part.position.copy(end) });
+          }
+        }
+        if (dragTarget.kind === "module") {
+          const m = modules[dragTarget.idx];
+          const end = [...m.def.curPos];
+          pushUndo({ label: "移动模块",
+            undo: () => { m.def.curPos = [...dragTarget.posStart]; rebuildModuleMeshes(); },
+            redo: () => { m.def.curPos = end; rebuildModuleMeshes(); } });
+          openModulePanel(dragTarget.idx);
+        }
+        if (dragTarget.kind === "sphere") updateDims(dragTarget.mod);
+      }
       dragTarget = null;
     }
   });
+  let toastT2 = null;
+  function toast2(t) {
+    const el = $("#diyApplyStat");
+    el.textContent = t;
+    clearTimeout(toastT2);
+    toastT2 = setTimeout(() => { el.textContent = ""; }, 3500);
+  }
   renderer.domElement.addEventListener("contextmenu", (e) => e.preventDefault());
 
   function resize() {
@@ -887,7 +1168,7 @@ export function createDiy(core, ui) {
     $("#dwgImg").src = dwg ? "./drawings/" + dwg : "";
     $("#dwgImg").style.display = dwg ? "block" : "none";
     $("#dwgNone").style.display = dwg ? "none" : "block";
-    /* 参数 */
+    /* 参数（与图纸同栏） */
     const holes = R.holes[partCode] || [];
     $("#tabPar").innerHTML =
       `<div class="psec">外形（registry CAD 实体）</div>` +
@@ -896,15 +1177,10 @@ export function createDiy(core, ui) {
         ? `<div class="psec">已验证孔位（model_rules）</div>` +
           holes.map((h, i) => `<div class="irow"><span>#${i + 1}</span><b>${h.label}</b></div>`).join("")
         : `<div class="pnote">（无独立孔位定义——挂片孔位已烘焙进梁实体）</div>`);
-    /* 我的理解（自动生成 + 可编辑，localStorage 持久） */
+    /* 我的理解（★ 具体化：每模块尺寸出处/装配链/孔位/疑点——用户指正"理解太笼统"） */
     const uk = "gen3_diy_understand_" + partCode;
-    const auto =
-      `建模方式：${regFullData && regFullData[partCode] ? "CAD 实体网格（registry 全精度，gen2 beam_step/verify_tab_bracket 产物）" : "参数化近似（spec 尺寸）"}。\n` +
-      (hasDecomp(partCode)
-        ? `分解结构：${decompDefs(partCode).map((d) => d.name).join(" / ")}。\n`
-        : "") +
-      `安装方式：${R.mating[partCode] || "（见装配 tab）"}\n` +
-      `位姿：实例 #${partId} @ (${partStartPos.x.toFixed(0)}, ${partStartPos.y.toFixed(0)}, ${partStartPos.z.toFixed(0)})。`;
+    const auto = buildUnderstanding(partCode, R,
+      { fromCAD: !!(regFullData && regFullData[partCode]) });
     const ta = $("#undText");
     ta.value = localStorage.getItem(uk) || auto;
     ta.dataset.auto = auto;
@@ -950,7 +1226,7 @@ export function createDiy(core, ui) {
     b.addEventListener("click", () => {
       document.querySelectorAll("#diyTabs button").forEach((x) => x.classList.remove("on"));
       b.classList.add("on");
-      for (const t of ["Asm", "Dwg", "Par", "Und", "Fb"])
+      for (const t of ["Asm", "Dwg", "Und"])
         $("#tab" + t).style.display = b.dataset.tab === t.toLowerCase() ? "block" : "none";
     });
   });
@@ -998,6 +1274,23 @@ export function createDiy(core, ui) {
   });
   /* 模型修正模式开关 */
   $("#diyModify").addEventListener("click", () => toggleModify(!modifyMode));
+  /* 变换模式：移动轴 / 旋转轴 */
+  $("#diyMove").addEventListener("click", () => {
+    gizmoMode = "move";
+    $("#diyMove").classList.add("on"); $("#diyRotate").classList.remove("on");
+    refreshGizmo();
+  });
+  $("#diyRotate").addEventListener("click", () => {
+    gizmoMode = "rotate";
+    $("#diyRotate").classList.add("on"); $("#diyMove").classList.remove("on");
+    refreshGizmo();
+  });
+  /* 开孔工具 */
+  $("#diyHoleTool").addEventListener("click", () => {
+    holeTool = !holeTool;
+    $("#diyHoleTool").classList.toggle("on", holeTool);
+    toast2(holeTool ? "开孔工具已启用：点击构件表面即生成孔位（可装螺栓螺母）" : "开孔工具已关闭");
+  });
   /* 【★ 确认修正】只有按了确认键的修改才算数 —— localStorage 持久 + 下次自动应用 */
   $("#diyConfirm").addEventListener("click", () => {
     if (!part || !modifyMode) { alert("请先开启「模型修正模式」并修改模块，再按确认。"); return; }

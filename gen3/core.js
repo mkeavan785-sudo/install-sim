@@ -663,6 +663,64 @@ export function createCore(container) {
     meshes.get(code).instanceMatrix.needsUpdate = true;
   }
 
+  /** 重建某码 InstancedMesh（实例表变更后调用——增删实例的唯一正确姿势）。
+   *  ★ InstancedMesh.count 创建时固定：追加/删除实例必须整码重建。 */
+  function rebuildCodeMesh(code) {
+    const rec = instances.get(code);
+    const old = meshes.get(code);
+    if (old) {
+      old.parent.remove(old);
+      old.dispose();
+    }
+    const { geo, mats } = buildCodeGeo(code, rec.list[0]?.geoKey ? +rec.list[0].geoKey.slice(3) : 0);
+    const im = new THREE.InstancedMesh(geo, mats, rec.list.length);
+    rec.list.forEach((it, i) => {
+      _dummy.position.set(it.x, it.y, it.z);
+      if (it.quat) _dummy.quaternion.fromArray(it.quat);
+      else {
+        _euler.set(it.rx * Math.PI / 180, it.ry * Math.PI / 180, it.rz * Math.PI / 180);
+        _dummy.setRotationFromEuler(_euler);
+      }
+      _dummy.updateMatrix();
+      im.setMatrixAt(i, _dummy.matrix);
+    });
+    im.instanceMatrix.needsUpdate = true;
+    im.userData.code = code;
+    layers[rec.layer].add(im);
+    meshes.set(code, im);
+  }
+
+  /** 删除实例（ui.js 删除按钮/撤销恢复）。返回被删实例快照（undo 用）。 */
+  function removeInstance(code, i) {
+    const rec = instances.get(code);
+    const snap = { code, i, data: { ...rec.list[i] } };
+    rec.list.splice(i, 1);
+    if (!rec.list.length) {
+      meshes.get(code)?.parent.remove(meshes.get(code));
+      meshes.delete(code);
+      codeBBox.delete(code);
+    } else rebuildCodeMesh(code);
+    return snap;
+  }
+
+  /** 恢复被删实例（undo）。 */
+  function restoreInstance(snap) {
+    const rec = instances.get(snap.code);
+    if (!rec) return;
+    rec.list.splice(Math.min(snap.i, rec.list.length), 0, snap.data);
+    rebuildCodeMesh(snap.code);
+  }
+
+  /** 复制实例（偏移 +600mm 避免重叠）。返回 { code, newIndex }。 */
+  function copyInstance(code, i, off = 600) {
+    const rec = instances.get(code);
+    const src = rec.list[i];
+    const copy = { ...src, x: src.x, y: src.y + off, z: src.z };
+    rec.list.push(copy);
+    rebuildCodeMesh(code);
+    return { code, newIndex: rec.list.length - 1 };
+  }
+
   /* ---- 同码高亮（七项-2 双击"看来路"的 gen3 适配：来路=同码全库实例族）----
      setColorAt 首次调用会把 instanceColor 缓冲零初始化（=黑），
      所以必须先全部刷白再点金。 */
@@ -704,7 +762,8 @@ export function createCore(container) {
     scene, camera, renderer, controls, layers, load, setView, resize, animate, VIEWS,
     flyTo, pickAt, raycaster, slabMesh: () => slabMesh, SITE, siteGroup, buildSite, worldToSite, siteToWorld,
     instances, meshes, codeBBox, instanceBBox, setInstancePos,
-    setInstanceTransform, buildCodeGeo,
+    setInstanceTransform, buildCodeGeo, rebuildCodeMesh,
+    removeInstance, restoreInstance, copyInstance,
     highlightCode, clearHighlight, pauseRender,
     get whData() { return whData; },
   };

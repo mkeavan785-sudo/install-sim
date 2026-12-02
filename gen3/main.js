@@ -8,6 +8,7 @@ import { createCore } from "./core.js";
 import { installUI } from "./ui.js";
 import { createDiy } from "./diy.js";
 import { createMaterials } from "./materials.js";
+import { wireUndoKeys } from "./undo.js";
 
 async function main() {
   const core = createCore(document.getElementById("gl"));
@@ -46,6 +47,7 @@ async function main() {
   installUI(core, diy, materials);
   window.__diy = diy;
   window.__materials = materials;
+  wireUndoKeys();          // ★ 全场景 Ctrl+Z 撤销 / Ctrl+Shift+Z 重做
 }
 
 main().catch((e) => {

@@ -87,3 +87,35 @@ export function drawingOf(code) {
     ZP6106: "ZP6106_SYA4_H.png",
   }[code] || null;
 }
+
+/* ============================================================ 建模理解生成器
+ * 【2026-12-02 用户指正"理解太笼统，难怪建模老是错"】理解必须具体到：
+ *   每个模块的实际尺寸与出处、装配链、孔位、当前建模方式、已知疑点。
+ *   DIY 展板与物料库条目共用本函数（同一事实只写一遍）。 */
+export function buildUnderstanding(code, R, opts = {}) {
+  const L = [];
+  L.push("【建模方式】" + (opts.fromCAD
+    ? "CAD 实体网格（registry 全精度 = gen2 beam_step.py/build123d 产物，verify_tab_bracket 21 项验收载体）"
+    : "参数化低模（spec 尺寸 + 贴图开孔/孔洞贴图）"));
+  const defs = decompDefs(code);
+  if (defs) {
+    L.push("【分解结构】（你在 DIY 修正模式里看到并手动修缮的模块）");
+    for (const d of defs) {
+      if (d.type === "solid")
+        L.push(`  ${d.name}：尺寸 ${d.size.join("×")}mm，中心偏移 (${d.pos.join(", ")}) —— ${d.note}`);
+      else
+        L.push(`  ${d.name}：${(d.pos || []).length} 处，${d.note}`);
+    }
+  }
+  if (R.mating[code]) L.push("【装配理解】" + R.mating[code]);
+  const holes = R.holes[code] || [];
+  if (holes.length) {
+    L.push("【已验证孔位】");
+    holes.forEach((h, i) => L.push(`  #${i + 1} ${h.label}（孔轴 [${h.axis.join(",")}]）`));
+  }
+  const pl = R.place[code];
+  if (pl) L.push("【摆位规则】" + JSON.stringify(pl));
+  L.push("【疑点登记】横梁 CAD 网格的挂片跨骑方向/抱腿钩爪角度仍待人工在修正模式里核验" +
+    "（用户 2026-12-02 指正'横梁还是建的有问题'）；请在反馈栏写下你看到的实际结构。");
+  return L.join("\n");
+}

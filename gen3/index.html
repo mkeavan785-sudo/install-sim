@@ -52,7 +52,7 @@
   #diyOverlay{position:absolute;inset:0;z-index:50;display:none;background:#0d1218}
   #diyOverlay.open{display:block}
   #diyViewport{position:absolute;inset:0}
-  #diyTop{position:absolute;left:0;right:0;top:0;z-index:52;display:flex;gap:8px;
+  #diyTop{position:absolute;left:0;right:0;top:0;z-index:52;display:flex;gap:6px;flex-wrap:wrap;
     align-items:center;padding:8px 12px;background:rgba(10,14,18,.85);border-bottom:1px solid #2b333c}
   #diyTop b{color:#ffd76a;font-size:14px}
   #diyTop em{color:#8a94a2;font-style:normal;font-size:12px;flex:1}
@@ -112,6 +112,13 @@
     padding:8px 12px;max-width:340px}
   .dimrow{color:#bde0ff;font-size:12px;line-height:1.7}
   .dimrow b{color:#ffd76a}
+  .btnrow{display:flex;gap:6px;margin-top:8px}
+  .btnrow button{flex:1}
+  .dangerbtn{background:#4d1f24 !important;border-color:#a53d3d !important;color:#e8bdbd !important}
+  #diyMove.on,#diyRotate.on,#diyHoleTool.on{background:#1f3a5f !important;
+    border-color:#3d6ea5 !important;color:#cfe4ff !important}
+  #diyHoleTool.on{background:#4d3a1f !important;border-color:#a57d3d !important;color:#e8d8bd !important}
+
   #diyModify.on{background:#1f4d33 !important;border-color:#2e9e5b !important;color:#bde8cc !important}
 
   /* ---------- 物料库 v2（搜索/分类/平滑展开/toast/虚影定位） ---------- */
@@ -229,10 +236,13 @@
 <div id="diyOverlay">
   <div id="diyViewport"></div>
   <div id="diyDims"></div>
-  <div id="diyHint" style="position:absolute;left:50%;bottom:10px;transform:translateX(-50%);z-index:52;color:#79838f;font-size:12px">拖动构件=移动 · 左键空白=旋转视角 · 滚轮=缩放 · 点青色圆环=选孔位 · Esc=退出</div>
+  <div id="diyHint" style="position:absolute;left:50%;bottom:10px;transform:translateX(-50%);z-index:52;color:#79838f;font-size:12px">拖彩色轴=移动 · 拖圆环=旋转 · 「✚开孔」后点板面=加孔位 · 点孔位标记选孔(B=装拆螺栓) · Ctrl+Z=撤销 · Esc=退出</div>
   <div id="diyTop">
     <b id="diyName">DIY 特写</b><em id="diyCode"></em>
     <span id="diyApplyStat"></span>
+    <button id="diyMove" class="on" title="移动轴（选中结构后出现三色箭头，拖箭头沿轴移动）">✥ 移动轴</button>
+    <button id="diyRotate" title="旋转轴（选中结构后出现三色圆环，拖环绕轴旋转）">⟳ 旋转轴</button>
+    <button id="diyHoleTool" title="开孔工具：点构件表面即生成孔位（黑色球体标记），选中后可装螺栓螺母">✚ 开孔</button>
     <button id="diyModify" title="分解为模块，手动修缮结构（实时尺寸/距离标注，孔位黑球可调）">🛠 模型修正模式</button>
     <button id="diyConfirm" class="apply" title="只有确认过的修正才会保存并在下次进入自动应用">✓ 确认修正</button>
     <button id="diyViewFront">正视</button>
@@ -251,10 +261,8 @@
     <div class="phead"><b>组件展板</b><em id="diyCode2"></em></div>
     <div id="diyTabs">
       <button data-tab="asm" class="on">装配</button>
-      <button data-tab="dwg">图纸</button>
-      <button data-tab="par">参数</button>
-      <button data-tab="und">我的理解</button>
-      <button data-tab="fb">反馈</button>
+      <button data-tab="dwg">图纸·参数</button>
+      <button data-tab="und">理解·反馈</button>
     </div>
     <div class="pbody">
       <div id="tabAsm">
@@ -268,20 +276,18 @@
       <div id="tabDwg" style="display:none">
         <img id="dwgImg" alt="官方零件图" style="width:100%;border-radius:8px;cursor:zoom-in">
         <div class="pnote" id="dwgNone" style="display:none">（该码暂无官方图纸渲染档）</div>
-        <div class="pnote">点击图纸可在新标签页放大。图纸 = 物料 PDF（syA4_H）渲染档。</div>
+        <div class="pnote">点击图纸可在新标签页放大（物料 PDF syA4_H 渲染档）。</div>
+        <div id="tabPar" style="margin-top:8px"></div>
       </div>
-      <div id="tabPar" style="display:none"></div>
       <div id="tabUnd" style="display:none">
-        <div class="psec">AI 当前对该组件的建模理解（可编辑纠正我）</div>
-        <textarea id="undText"></textarea>
+        <div class="psec">AI 当前对该组件的建模理解（具体到每个模块的尺寸出处，可编辑纠正我）</div>
+        <textarea id="undText" style="min-height:150px"></textarea>
         <div style="display:flex;gap:6px;margin-top:6px">
           <button id="undSave" class="holebtn" style="flex:1">保存理解</button>
           <button id="undReset" class="holebtn" style="flex:1">还原为 AI 版</button>
         </div>
         <div class="pnote" id="undStat"></div>
-      </div>
-      <div id="tabFb" style="display:none">
-        <div class="psec">反馈栏（你写的字不会被刷新消除，辅助 AI 理解结构）</div>
+        <div class="psec">反馈栏（你写的字不会被刷新消除）</div>
         <textarea id="fbText" placeholder="例如：挂齿应该在背板另一侧 / 孔距实际是 80 不是 75 / 这块板其实是双折臂……"></textarea>
         <div style="display:flex;gap:6px;margin-top:6px">
           <button id="fbAdd" class="holebtn" style="flex:1">追加反馈</button>

@@ -100,7 +100,33 @@ export function makeDraggable(panel, handle, opts = {}) {
  *   opt.onClose   关闭时回调
  *   opt.onShow    显示时回调
  */
+/** 面板缩放手柄（右下角拖动 = 拉大缩小；2026-12-02 用户需求：所有面板任意拖动/拉大/缩小） */
+function makeResizable(panel) {
+  if (panel.querySelector(".prs")) return;                 // 已有手柄
+  const h = document.createElement("div");
+  h.className = "prs";
+  h.title = "拖动缩放面板";
+  panel.appendChild(h);
+  h.addEventListener("pointerdown", (e) => {
+    e.preventDefault(); e.stopPropagation();
+    const r = panel.getBoundingClientRect();
+    const x0 = e.clientX, y0 = e.clientY, w0 = r.width, h0 = panel.offsetHeight;
+    const mv = (ev) => {
+      const w = Math.max(200, Math.min(760, w0 + ev.clientX - x0));
+      const ht = Math.max(120, Math.min(innerHeight - 40, h0 + ev.clientY - y0));
+      panel.style.width = w + "px";
+      panel.style.height = ht + "px";
+      const body = panel.querySelector(".pbody");
+      if (body) body.style.maxHeight = (ht - 40) + "px";   // body 随面板高度伸缩
+    };
+    const up = () => { removeEventListener("pointermove", mv); removeEventListener("pointerup", up); };
+    addEventListener("pointermove", mv);
+    addEventListener("pointerup", up);
+  });
+}
+
 export function createFloatingPanel(panel, opt = {}) {
+  makeResizable(panel);
   const handle = opt.handle || panel.querySelector(".phead");
   const closeBtn = opt.closeBtn || panel.querySelector(".pclose");
   let shown = panel.classList.contains("open");
