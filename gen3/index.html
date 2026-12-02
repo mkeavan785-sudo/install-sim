@@ -114,6 +114,36 @@
   .dimrow b{color:#ffd76a}
   #diyModify.on{background:#1f4d33 !important;border-color:#2e9e5b !important;color:#bde8cc !important}
 
+  /* ---------- 物料库 v2（搜索/分类/平滑展开/toast/虚影定位） ---------- */
+  #matTabs{display:flex;gap:2px;padding:6px 8px 0;flex-wrap:wrap}
+  #matTabs button{background:transparent;border:0;border-bottom:2px solid transparent;color:#8a94a2;
+    padding:4px 8px;cursor:pointer;font:inherit;font-size:12px}
+  #matTabs button.on{color:#ffd76a;border-bottom-color:#ffd76a}
+  #matSearchWrap{padding:6px 10px}
+  #matSearch{width:100%;background:#161c23;border:1px solid #2b333c;color:#e6ebf2;
+    border-radius:6px;padding:6px 10px;font:inherit;box-sizing:border-box}
+  .matCat{color:#8fb6d8;font-size:12px;padding:8px 6px 2px;font-weight:bold}
+  .matItem{cursor:pointer;transition:background .15s;flex-wrap:wrap}
+  .matItem .chev{color:#6f7a86;font-size:12px}
+  .matItem .codebadge{display:inline-block;background:#1d252e;border:1px solid #2b333c;
+    color:#9fb0c0;border-radius:4px;padding:0 6px;font-size:10px;margin:2px 0}
+  .matDetail{display:none;flex:1 0 100%}   /* ★ 独占整行：不挤压名称列 */
+  .matDetail.open{display:block}
+  .matImport{display:flex;gap:4px;margin-top:8px;align-items:center}
+  .matImport .stp{width:26px;background:#1d252e;border:1px solid #2b333c;color:#c3cbd4;
+    border-radius:6px;padding:4px 0;cursor:pointer;font:inherit}
+  .matImport2{display:flex;gap:4px;margin-top:4px}
+  .matImport2 button{flex:1;background:#1d252e;border:1px solid #2b333c;color:#c3cbd4;
+    border-radius:6px;padding:4px 0;cursor:pointer;font:inherit;font-size:11px}
+  .matImport2 button:hover{background:#2a333d;color:#fff}
+  .impRow{display:flex;gap:6px;align-items:center;border-bottom:1px dashed #232a32;padding:6px 0}
+  .impRow b{flex:1;font-size:12px;color:#e6ebf2}
+  #toast{position:absolute;left:50%;bottom:52px;transform:translateX(-50%) translateY(20px);
+    z-index:60;background:rgba(20,30,24,.95);border:1px solid #2e9e5b;color:#bde8cc;
+    border-radius:8px;padding:8px 18px;font-size:13px;opacity:0;pointer-events:none;
+    transition:opacity .3s,transform .3s;max-width:70vw}
+  #toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
+
   /* ---------- 物料库抽屉 ---------- */
   #matPanel{position:absolute;right:0;top:0;bottom:0;width:340px;z-index:40;display:none;
     background:rgba(12,16,20,.96);border-left:1px solid #2b333c;
@@ -178,10 +208,20 @@
 
 <button id="btnMat" title="物料库：全部模型小样/编号/详细数据/导入场景">📦 物料库</button>
 <div id="matPanel">
-  <div id="matHead"><b>物料库（订单 SC260462A0B）</b>
+  <div id="matHead"><b>物料库</b>
     <button class="pclose" id="matClose" title="关闭">×</button></div>
+  <div id="matTabs">
+    <button data-tab="all" class="on">全部</button>
+    <button data-tab="struct">立柱系统</button>
+    <button data-tab="beam">梁与挂片</button>
+    <button data-tab="brace">支撑</button>
+    <button data-tab="fx">紧固件</button>
+    <button data-tab="imported">已导入</button>
+  </div>
+  <div id="matSearchWrap"><input id="matSearch" placeholder="搜索名称或编号（如 LB8020）"></div>
   <div id="matList">生成小样中…</div>
 </div>
+<div id="toast"></div>
 
 <div id="tips">左键单击聚焦 · 双击高亮同码 · 右键选轴心/拖动移件 · 中键平移 · 滚轮朝鼠标缩放 —— 贴图孔位处螺栓/挂齿按白名单穿模</div>
 

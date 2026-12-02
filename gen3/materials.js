@@ -75,15 +75,28 @@ function itemGeo(core, code) {
 }
 
 /* ============================================================ 创建物料库 */
+/* ============================================================ 分类目录 */
+const CATS = [
+  { id: "struct", name: "立柱系统", codes: ["ZP5010", "ZP1110", "ZP3181", "ZB4015", "ZB4016", "ZP6106"] },
+  { id: "beam", name: "梁与挂片", codes: ["LB8020", "LP0101"] },
+  { id: "brace", name: "支撑", codes: ["HB2002", "HB2002_UP", "HB2002_LAST", "HB2002_H"] },
+  { id: "fx", name: "紧固件", codes: ["ANCHOR_M16", "HP1002", "BOLT", "BOLT_L", "BOLT_M12",
+      "WASHER", "WASHER_M12", "SPRING_W10", "NUT", "NUT_M12"] },
+];
+
+/* ============================================================ 创建物料库 */
 export function createMaterials(core, diy) {
   let built = false;
   const importedRoots = [];               // 已导入的物料包/托盘根
   const smallRenderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
   smallRenderer.setSize(128, 128);
 
-  /** 离屏渲染小样（一次一码，缓存 dataURL） */
+  /** 离屏渲染小样（一次一码，缓存 dataURL；深色底 = 白色小件看得清） */
+  const thumbCache = new Map();
   function thumbnail(code) {
+    if (thumbCache.has(code)) return thumbCache.get(code);
     const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x1a2027);
     const cam = new THREE.PerspectiveCamera(40, 1, 1, 100000);
     scene.add(new THREE.HemisphereLight(0xe8f0f8, 0x5a636e, 1.2));
     const sun = new THREE.DirectionalLight(0xffffff, 1.3);
@@ -100,7 +113,9 @@ export function createMaterials(core, diy) {
     cam.up.set(0, 0, 1);
     cam.lookAt(c);
     smallRenderer.render(scene, cam);
-    return smallRenderer.domElement.toDataURL();
+    const url = smallRenderer.domElement.toDataURL();
+    thumbCache.set(code, url);
+    return url;
   }
 
   /* ---- 导入摆放 ---- */
@@ -121,8 +136,78 @@ export function createMaterials(core, diy) {
     return { x, y };
   }
 
-  /** 导入 n 件：大件打包堆叠 / 小件托盘网格 */
-  function importItems(code, n) {
+  /* ---- 虚影轮廓 + 文字标签（2026-12-02 用户需求：导入物找不到 →
+   *    虚影轮廓示意摆放位置和大小 + 名牌 + 导入即自动飞过去） ---- */
+  function labelSprite(text) {
+    const cv = document.createElement("canvas");
+    cv.width = 512; cv.height = 128;
+    const ctx = cv.getContext("2d");
+    ctx.fillStyle = "rgba(10,14,18,.82)";
+    ctx.roundRect ? (ctx.beginPath(), ctx.roundRect(4, 20, 504, 88, 14), ctx.fill())
+                  : ctx.fillRect(4, 20, 504, 88);
+    ctx.font = 'bold 52px "Microsoft YaHei",sans-serif';
+    ctx.fillStyle = "#ffd76a";
+    ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    ctx.fillText(text, 256, 64);
+    const tex = new THREE.CanvasTexture(cv);
+    const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false }));
+    return sp;
+  }
+
+  function addGhostOutline(root, code, n) {
+    /* 每个实体 mesh 加亮黄棱线（虚影轮廓：远看即可辨认位置与大小） */
+    const edgeMat = new THREE.LineBasicMaterial({ color: 0xffd76a, transparent: true, opacity: 0.85 });
+    const bb = new THREE.Box3().setFromObject(root);
+    const size = bb.getSize(new THREE.Vector3());
+    root.traverse((o) => {
+      if (o.isMesh && o.userData.imported) {
+        const e = new THREE.LineSegments(new THREE.EdgesGeometry(o.geometry, 20), edgeMat);
+        o.add(e);                                   // 跟随子件变换（放倒/堆叠）
+      }
+    });
+    /* 地面虚线框（摆放占位） */
+    const gw = Math.max(size.x, 800) + 300, gd = Math.max(size.y, 800) + 300;
+    const gpt = [
+      new THREE.Vector3(-gw / 2, -gd / 2, 2), new THREE.Vector3(gw / 2, -gd / 2, 2),
+      new THREE.Vector3(gw / 2, gd / 2, 2), new THREE.Vector3(-gw / 2, gd / 2, 2),
+      new THREE.Vector3(-gw / 2, -gd / 2, 2)];
+    const gl = new THREE.Line(new THREE.BufferGeometry().setFromPoints(gpt),
+      new THREE.LineDashedMaterial({ color: 0xffd76a, dashSize: 180, gapSize: 120, transparent: true, opacity: 0.8 }));
+    gl.computeLineDistances();
+    root.add(gl);
+    /* 名牌（码 × 数量），悬在包顶 */
+    const sp = labelSprite(`${CODE_NAME[code] || code} ×${n}（${code}）`);
+    const w = Math.min(Math.max(size.x * 0.45, 1200), 3000);   // 名牌收敛：过大遮屏
+    sp.scale.set(w, w / 4, 1);
+    sp.position.set(0, 0, size.z + 500);
+    root.add(sp);
+    root.userData.ghostOutline = gl;
+  }
+
+  /** 定位：飞过去 + 轮廓脉冲 2 次 */
+  function locate(root) {
+    const bb = new THREE.Box3().setFromObject(root);
+    const c = bb.getCenter(new THREE.Vector3());
+    const size = bb.getSize(new THREE.Vector3());
+    const r = Math.max(size.length() / 2, 400);
+    const d = (r / Math.tan((core.camera.fov * Math.PI / 180) / 2)) * 1.4;
+    const dir = core.camera.position.clone().sub(core.controls.target).normalize();
+    core.flyTo(c.clone().add(dir.multiplyScalar(d)), c, 600);
+    /* 脉冲：名牌/轮廓闪两下 */
+    let t = 0;
+    const iv = setInterval(() => {
+      t++;
+      root.traverse((o) => {
+        if (o.isLineSegments || o.isLine)
+          o.material.opacity = (t % 2 === 1) ? 0.15 : 0.85;
+        if (o.isSprite) o.material.opacity = (t % 2 === 1) ? 0.2 : 1;
+      });
+      if (t >= 4) { clearInterval(iv); }
+    }, 350);
+  }
+
+  /** 导入 n 件：大件打包堆叠 / 小件托盘网格；完成后自动定位 + toast */
+  function importItems(code, n, opts = {}) {
     n = Math.max(1, Math.min(999, n | 0));
     const geo = itemGeo(core, code);
     const mat = new THREE.MeshLambertMaterial({ color: impColor(code), side: THREE.DoubleSide });
@@ -130,12 +215,12 @@ export function createMaterials(core, diy) {
     const sz = bb.getSize(new THREE.Vector3());
     const root = new THREE.Group();
     root.userData.importedRoot = true;
+    root.userData.codeName = `${CODE_NAME[code] || code} ×${n}`;
 
     if (BULK.has(code) && n > 1) {
       /* ---- 大件「互联网打包」：每包 5 件横排 + 黄色打包带 + 堆叠 ---- */
       const nPacks = Math.ceil(n / PACK_OF);
       const perRow = Math.min(nPacks, 6);
-      /* 单件沿 X 放倒（立柱段 Z 长转 X） */
       const itemLen = sz.z, itemH = sz.x, itemW = sz.y;
       const pitch = itemLen + 80;
       for (let pk = 0; pk < nPacks; pk++) {
@@ -149,7 +234,6 @@ export function createMaterials(core, diy) {
           pack.add(mesh);
         }
         const packW = cnt * pitch, packD = itemH + 100, packH = itemW + 100;
-        /* 黄色打包带 ×2（互联网打包视觉） */
         const bandGeo = new THREE.BoxGeometry(90, packD + 20, packH + 20);
         const bandMat = new THREE.MeshLambertMaterial({ color: 0xe6c02f, transparent: true, opacity: 0.55 });
         for (const bx of [-packW / 2 + 200, packW / 2 - 200]) {
@@ -157,7 +241,6 @@ export function createMaterials(core, diy) {
           band.position.set(bx, 0, 0);
           pack.add(band);
         }
-        /* 包位置：一行 6 包，第二行堆叠在上 */
         const row = Math.floor(pk / perRow), col = pk % perRow;
         pack.position.set((col - (Math.min(nPacks, perRow) - 1) / 2) * (packW + 400), row * (packH + 80), 0);
         root.add(pack);
@@ -180,6 +263,7 @@ export function createMaterials(core, diy) {
     }
     const spot = nextStageSpot(6000);
     root.position.set(spot.x, spot.y, 40);
+    addGhostOutline(root, code, n);
     if (!core.layers.imported) {
       core.layers.imported = new THREE.Group();
       core.layers.imported.userData.code = "imported";
@@ -187,90 +271,181 @@ export function createMaterials(core, diy) {
     }
     core.layers.imported.add(root);
     importedRoots.push(root);
+    if (!opts.silent) {
+      locate(root);
+      toast(`已导入 ${CODE_NAME[code] || code} ×${n} → 场地后缘暂存区（黄框虚影处，已定位）`);
+      refreshImportedTab();
+    }
     return root;
   }
 
-  /** 移除导入物（属性面板「移除」） */
+  /** 移除导入物（属性面板「移除」/ 已导入清单） */
   function remove(root) {
     if (!root) return;
     if (core.layers.imported) core.layers.imported.remove(root);
     const i = importedRoots.indexOf(root);
     if (i >= 0) importedRoots.splice(i, 1);
+    refreshImportedTab();
+  }
+
+  /* ---- toast 提示（导入反馈） ---- */
+  let toastTimer = null;
+  function toast(text) {
+    const el = $("#toast");
+    if (!el) return;
+    el.textContent = text;
+    el.classList.add("show");
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => el.classList.remove("show"), 4500);
   }
 
   /* ---- 面板 UI ---- */
+  const CAT_NAMES = { struct: "立柱系统", beam: "梁与挂片", brace: "支撑", fx: "紧固件" };
   async function build() {
     if (built) return;
     await ensureRegistry();
     const R = getRules();
     const list = $("#matList");
     list.innerHTML = "";
-    const counts = {};
-    for (const code of CATALOG)
-      counts[code] = core.instances.get(code)?.list.length || 0;
-    for (const code of CATALOG) {
-      const item = document.createElement("div");
-      item.className = "matItem";
-      const img = document.createElement("img");
-      img.src = thumbnail(code);
-      img.alt = code;
-      item.appendChild(img);
-      const mi = document.createElement("div");
-      mi.className = "mi";
-      mi.innerHTML = `<b>${CODE_NAME[code] || code}</b><em>编号 ${code}</em>` +
-        `<span class="cnt">库内 ${counts[code].toLocaleString()} 件</span>`;
-      item.appendChild(mi);
-      /* 展开详情 */
-      const det = document.createElement("div");
-      det.className = "matDetail";
-      det.style.display = "none";
-      const dg = drawingOf(code);
-      const holes = R.holes[code] || [];
-      det.innerHTML =
-        `<div class="irow"><span>外形尺寸</span><b>${
-          (() => { const b2 = new THREE.Box3().setFromObject(new THREE.Mesh(itemGeo(core, code)));
-            const s2 = b2.getSize(new THREE.Vector3());
-            return `${s2.x.toFixed(0)} × ${s2.y.toFixed(0)} × ${s2.z.toFixed(0)} mm`; })()}</b></div>` +
-        (holes.length ? `<div class="irow"><span>已验证孔位</span><b>${holes.length} 组</b></div>` : "") +
-        (R.mating[code] ? `<div class="pnote">装配：${R.mating[code]}</div>` : "") +
-        (dg ? `<img src="./drawings/${dg}" alt="图纸">` : `<div class="pnote">（无图纸渲染档）</div>`) +
-        `<div class="matImport">` +
-        `<button class="diyv" title="进入 DIY 特写（可分解修缮，虚拟样本）">🔧 DIY</button>` +
-        `<input type="number" value="1" min="1" max="999" title="导入数量">` +
-        `<button class="imp">导入场景</button>` +
-        `<button class="grab" draggable="true" title="拖到场景中放一件（单件）">✋ 拖拽</button></div>`;
-      item.appendChild(det);
-      item.addEventListener("click", (e) => {
-        if (e.target.tagName === "BUTTON" || e.target.tagName === "INPUT") return;
-        det.style.display = det.style.display === "none" ? "block" : "none";
-      });
-      det.querySelector(".diyv").addEventListener("click", (e) => {
-        e.stopPropagation();
-        if (diy) { close(); diy.enter(code, -1); }     // -1 = 虚拟样本
-      });
-      det.querySelector(".imp").addEventListener("click", (e) => {
-        e.stopPropagation();
-        const n = parseInt(det.querySelector("input").value) || 1;
-        importItems(code, n);
-        det.querySelector("input").value = 1;
-      });
-      /* HTML5 拖拽：把手 → 场景落点放单件 */
-      det.querySelector(".grab").addEventListener("dragstart", (e) => {
-        e.dataTransfer.setData("text/plain", "import:" + code);
-        e.dataTransfer.effectAllowed = "copy";
-      });
-      list.appendChild(item);
+    for (const cat of CATS) {
+      const head = document.createElement("div");
+      head.className = "matCat";
+      head.textContent = CAT_NAMES[cat.id];
+      head.dataset.cat = cat.id;
+      list.appendChild(head);
+      for (const code of cat.codes) {
+        const item = document.createElement("div");
+        item.className = "matItem";
+        item.dataset.code = code;
+        item.dataset.cat = cat.id;
+        item.dataset.name = CODE_NAME[code] || code;
+        const img = document.createElement("img");
+        img.src = thumbnail(code);
+        img.alt = code;
+        item.appendChild(img);
+        const mi = document.createElement("div");
+        mi.className = "mi";
+        const cnt = core.instances.get(code)?.list.length || 0;
+        mi.innerHTML = `<b>${CODE_NAME[code] || code}</b>` +
+          `<em class="codebadge">${code}</em>` +
+          `<span class="cnt">库内 ${cnt.toLocaleString()} 件</span>`;
+        item.appendChild(mi);
+        const chev = document.createElement("span");
+        chev.className = "chev"; chev.textContent = "▾";
+        item.appendChild(chev);
+        /* 展开详情（平滑） */
+        const det = document.createElement("div");
+        det.className = "matDetail";
+        const dg = drawingOf(code);
+        const holes = R.holes[code] || [];
+        const b2 = new THREE.Box3().setFromObject(new THREE.Mesh(itemGeo(core, code)));
+        const s2 = b2.getSize(new THREE.Vector3());
+        det.innerHTML =
+          `<div class="irow"><span>外形尺寸</span><b>${s2.x.toFixed(0)} × ${s2.y.toFixed(0)} × ${s2.z.toFixed(0)} mm</b></div>` +
+          (holes.length ? `<div class="irow"><span>已验证孔位</span><b>${holes.length} 组</b></div>` : "") +
+          (R.mating[code] ? `<div class="pnote">${R.mating[code]}</div>` : "") +
+          (dg ? `<img class="dwg" src="./drawings/${dg}" alt="图纸">` : `<div class="pnote">（无图纸渲染档）</div>`) +
+          `<div class="matImport">` +
+          `<button class="stp" data-d="-1">−</button>` +
+          `<input type="number" value="1" min="1" max="999" title="导入数量（件）">` +
+          `<button class="stp" data-d="1">+</button>` +
+          `<button class="imp">导入场景</button></div>` +
+          `<div class="matImport2">` +
+          `<button class="grab" draggable="true" title="按住拖到 3D 场景里松手，即放一件">✋ 拖拽单件入场景</button>` +
+          `<button class="diyv" title="进入 DIY 特写（可分解修缮）">🔧 DIY 特写</button></div>`;
+        item.appendChild(det);
+        item.addEventListener("click", (e) => {
+          if (e.target.tagName === "BUTTON" || e.target.tagName === "INPUT") return;
+          const open = det.classList.toggle("open");
+          item.classList.toggle("exp", open);
+          chev.textContent = open ? "▴" : "▾";
+        });
+        det.querySelectorAll(".stp").forEach((b) => {
+          b.addEventListener("click", (e) => {
+            e.stopPropagation();
+            const inp = det.querySelector("input");
+            inp.value = Math.max(1, Math.min(999, (parseInt(inp.value) || 1) + (+b.dataset.d)));
+          });
+        });
+        det.querySelector(".imp").addEventListener("click", (e) => {
+          e.stopPropagation();
+          importItems(code, parseInt(det.querySelector("input").value) || 1);
+        });
+        det.querySelector(".diyv").addEventListener("click", (e) => {
+          e.stopPropagation();
+          if (diy) { close(); diy.enter(code, -1); }     // -1 = 虚拟样本
+        });
+        det.querySelector(".grab").addEventListener("dragstart", (e) => {
+          e.dataTransfer.setData("text/plain", "import:" + code);
+          e.dataTransfer.effectAllowed = "copy";
+        });
+        list.appendChild(item);
+      }
     }
+    /* 已导入清单 tab */
+    const impTab = document.createElement("div");
+    impTab.id = "matImported";
+    impTab.style.display = "none";
+    list.appendChild(impTab);
     built = true;
   }
 
-  function open() { $("#matPanel").classList.add("open"); build(); }
+  /* ---- 已导入清单（定位/删除） ---- */
+  function refreshImportedTab() {
+    const box = $("#matImported");
+    if (!box) return;
+    box.innerHTML = importedRoots.length
+      ? importedRoots.map((r, i) =>
+          `<div class="impRow"><b>${r.userData.codeName || "物料"}</b>
+            <button class="holebtn" data-loc="${i}">定位</button>
+            <button class="holebtn" data-del="${i}">删除</button></div>`).join("")
+      : '<div class="pnote">（尚未导入任何物料 —— 在「全部/分类」里点「导入场景」或拖拽）</div>';
+    box.querySelectorAll("[data-loc]").forEach((b) => {
+      b.addEventListener("click", () => locate(importedRoots[+b.dataset.loc]));
+    });
+    box.querySelectorAll("[data-del]").forEach((b) => {
+      b.addEventListener("click", () => remove(importedRoots[+b.dataset.del]));
+    });
+  }
+
+  function setFilter(f, tab) {
+    const list = $("#matList");
+    list.querySelectorAll(".matItem").forEach((it) => {
+      const okTab = tab === "all" || tab === "imported" || it.dataset.cat === tab;
+      const q = (tab === "imported") ? "" : f.trim();
+      const okQ = !q || it.dataset.name.includes(q) || it.dataset.code.toLowerCase().includes(q.toLowerCase());
+      it.style.display = okTab && okQ ? "" : "none";
+    });
+    list.querySelectorAll(".matCat").forEach((h) => {
+      h.style.display = tab === "all" || tab === "imported" ? "" :
+        (h.dataset.cat === tab ? "" : "none");
+    });
+    const imp = $("#matImported");
+    if (imp) imp.style.display = tab === "imported" ? "block" : "none";
+  }
+
+  function open() {
+    $("#matPanel").classList.add("open");
+    build().then(() => refreshImportedTab());
+  }
   function close() { $("#matPanel").classList.remove("open"); }
   $("#btnMat").addEventListener("click", () =>
     $("#matPanel").classList.contains("open") ? close() : open());
   $("#matClose").addEventListener("click", close);
+  /* 搜索 + 分类 tab */
+  $("#matSearch").addEventListener("input", (e) => {
+    const active = document.querySelector("#matTabs button.on");
+    setFilter(e.target.value, active ? active.dataset.tab : "all");
+  });
+  document.querySelectorAll("#matTabs button").forEach((b) => {
+    b.addEventListener("click", () => {
+      document.querySelectorAll("#matTabs button").forEach((x) => x.classList.remove("on"));
+      b.classList.add("on");
+      setFilter($("#matSearch").value, b.dataset.tab);
+    });
+  });
 
-  /* 场景画布接受拖放：落点 = 地面拾取点 */
+  /* 场景画布接受拖放：落点 = 地面拾取点（拖入的单件也带虚影轮廓） */
   core.renderer.domElement.addEventListener("dragover", (e) => {
     if (e.dataTransfer.types.includes("text/plain")) { e.preventDefault(); e.dataTransfer.dropEffect = "copy"; }
   });
@@ -279,7 +454,6 @@ export function createMaterials(core, diy) {
     if (!d.startsWith("import:")) return;
     e.preventDefault();
     const code = d.slice(7);
-    /* 落点 = 射线与地坪交点 */
     const r = core.renderer.domElement.getBoundingClientRect();
     const nd = new THREE.Vector2(
       ((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
@@ -297,17 +471,21 @@ export function createMaterials(core, diy) {
       root.add(mesh);
       root.userData.importedRoot = true;
       root.position.set(p.x, p.y, 40);
+      addGhostOutline(root, code, 1);
+      root.userData.codeName = CODE_NAME[code] || code;
       if (!core.layers.imported) {
         core.layers.imported = new THREE.Group();
         core.scene.add(core.layers.imported);
       }
       core.layers.imported.add(root);
       importedRoots.push(root);
+      refreshImportedTab();
+      toast(`已放 1 件 ${CODE_NAME[code] || code} 到落点（黄框虚影处）`);
     } else {
       importItems(code, 1);
     }
   });
 
-  return { open, close, importItems, remove,
+  return { open, close, importItems, remove, locate,
     get importedRoots() { return importedRoots; } };
 }

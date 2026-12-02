@@ -271,9 +271,13 @@ function springGeo(d2, d1, h) {
 /** GB/T 5783 六角头螺栓 M{d}×{L}。头 z 0..k，全螺纹杆 z −L..0（螺纹=贴图）。
  *  返回 { geo, mats }：mats=[钢, 螺纹贴图]。 */
 export function buildHexBolt(gb, d, L) {
-  const head = hexGeo(gb.s, gb.k);
+  /* 头部：六棱台（顶面收 18% = GB 标准头部 30° 倒角的低模近似，渲染验证抓到"方块头"） */
+  const R = gb.s / Math.sqrt(3);
+  const head = new THREE.CylinderGeometry(R * 0.82, R, gb.k, 6);
+  head.rotateX(Math.PI / 2);                        // 轴 Y→Z
+  head.translate(0, 0, gb.k / 2);
   tagMaterial(head, 0);
-  const shank = new THREE.CylinderGeometry(d / 2, d / 2, L, 8, 1);   // 8 段：贴图螺纹补观感
+  const shank = new THREE.CylinderGeometry(d / 2, d / 2, L, 10, 1);  // 10 段：圆度 vs 面数平衡
   shank.rotateX(Math.PI / 2);                       // 轴 Y→Z
   shank.translate(0, 0, -L / 2);
   tagMaterial(shank, 1);
@@ -327,11 +331,11 @@ function cylGroups(geo, seg, idx) {
  *    ~56 tris（Extrude 版 276 tris）。DIY/高模轮次用 Extrude 真孔版。 */
 export function buildFlangeNut(gb, d) {
   const R = gb.s / Math.sqrt(3);
-  const fl = new THREE.CylinderGeometry(gb.dc / 2, gb.dc / 2, gb.f, 8).toNonIndexed();
+  const fl = new THREE.CylinderGeometry(gb.dc / 2, gb.dc / 2, gb.f, 12).toNonIndexed();
   fl.rotateX(Math.PI / 2);                            // ★ 轴 Y→Z
   fl.translate(0, 0, gb.f / 2);                       // z 0..f
-  cylGroups(fl, 8, [0, 0, 2]);                        // side钢 / top钢(被hex盖) / bottom孔洞
-  const hx = new THREE.CylinderGeometry(R, R, gb.m - gb.f, 6).toNonIndexed();
+  cylGroups(fl, 12, [0, 0, 2]);                       // side钢 / top钢(被hex盖) / bottom孔洞
+  const hx = new THREE.CylinderGeometry(R * 0.85, R, gb.m - gb.f, 6).toNonIndexed();
   hx.rotateX(Math.PI / 2);                            // ★ 轴 Y→Z
   hx.translate(0, 0, gb.f + (gb.m - gb.f) / 2);       // z f..m
   cylGroups(hx, 6, [0, 1, 0]);                        // side钢 / top孔洞(可视) / bottom钢(被盖)
@@ -361,7 +365,7 @@ export function buildHexNut1(gb, d) {
 /** GB/T 97.1 平垫圈（w = [d1, d2, h]）。★ 整库版：圆柱 + 端盖孔洞贴图（零面数通孔）；
  *  真通孔几何只在 DIY/高模轮次需要。8 段 32 tris（Extrude 版 168 tris）。 */
 export function buildPlainWasher(w) {
-  const g = new THREE.CylinderGeometry(w[1] / 2, w[1] / 2, w[2], 8);
+  const g = new THREE.CylinderGeometry(w[1] / 2, w[1] / 2, w[2], 12);
   g.rotateX(Math.PI / 2);                         // ★ 轴 Y→Z（漏转=垫圈躺倒）
   const cap = capHoleTexture(w[1], w[0]);
   return { geo: g, mats: [
@@ -380,7 +384,7 @@ export function buildSpringWasher(w) {
 
 /** HP1002 横斜撑垫圈 Φ42×Φ11×25（厚壁定位垫圈，整库版=圆柱+孔洞贴图端盖）。 */
 export function buildBraceWasher() {
-  const g = new THREE.CylinderGeometry(21.0, 21.0, 25.0, 8);
+  const g = new THREE.CylinderGeometry(21.0, 21.0, 25.0, 12);
   g.rotateX(Math.PI / 2);                         // ★ 轴 Y→Z
   const cap = capHoleTexture(42.0, 11.0, "#7c848c");
   return { geo: g, mats: [
@@ -412,7 +416,7 @@ export function buildAnchorChem(gb, d, L, embed, washer16) {
   cap.translate(0, 0, embed / 2);
   tagMaterial(cap, 1);
   parts.push(cap);
-  mats.push(new THREE.MeshLambertMaterial({ color: 0xc9b37e, transparent: true, opacity: 0.45 }));
+  mats.push(new THREE.MeshLambertMaterial({ color: 0xd9a441, transparent: true, opacity: 0.6 }));
   // ③ 露出段：平垫（GB/T 97.1 M16 17×30×3）——★ 垫在底脚底板顶面（世界 z=40，
   //    局部 = embed + 40；gen2 烘焙"底板16"贴地是与真实底板 24..40 错位的演示简化，
   //    gen3 修到真实位置：锚杆穿 Φ20 地脚孔+底板，螺母坐底板顶面）
