@@ -297,11 +297,14 @@ export function createCore(container) {
       mats = matsCache.get("mats:LP0101") ||
         matsCache.set("mats:LP0101", [mat(DIMS.color.BRACKET), std(bracketFaceTexture())])
           .get("mats:LP0101");
-    } else if (/^(BOLT|WASHER|NUT|SPRING|HP1002|ANCHOR_M16|HX70|FLANGE_B|CARRIAGE|ANCHOR_L|STUD|U_BOLT|EYE_BOLT|TBOLT|WING_B|NUT2|NUT_THIN|NUT_NYLON|NUT_SLOT|NUT_CAP|NUT_ROUND|NUT_WELD|NUT_T|NUT_WING|NUT_SQ|WASHER_TOOTH|WASHER_STOP|WASHER_DISC)/.test(code)) {
+    } else if (/^(BOLT|WASHER|NUT|SPRING|HP1002|ANCHOR_M16|HX70|FLANGE_B|CARRIAGE|ANCHOR_L|STUD|U_BOLT|EYE_BOLT|TBOLT|WING_B|NUT2|NUT_THIN|NUT_NYLON|NUT_SLOT|NUT_CAP|NUT_ROUND|NUT_WELD|NUT_T|NUT_WING|NUT_SQ|WASHER_TOOTH|WASHER_STOP|WASHER_DISC|BHOOK)/.test(code)) {
       /* 【2026-12-02 紧固件族】GB 低模 + 螺纹贴图（用户指令）——尺寸全部来自
        *   model_rules.fastener（spec_catalog 单一事实源）。
        *   ★ mats 可能是数组（螺栓=钢+螺纹贴图）：参数化几何自带正确 groups，
-       *     数组材质安全（"无 groups + 数组材质"的坑只影响 CAD registry 网格）。 */
+       *     数组材质安全（"无 groups + 数组材质"的坑只影响 CAD registry 网格）。
+       *   ★ 2026-12-03 补 BHOOK：此前正则漏了它 → 钩齿一直落到最外层 else
+       *     渲染成 buildSimpleBox 默认 100×100×100 大方块（用户指正"一大块
+       *     长方体"的真凶），钩形几何根本没被用到。 */
       const F = getRules().fastener;
       const gk = "fx:" + code;
       if (!geoCache.has(gk)) {
@@ -347,9 +350,10 @@ export function createCore(container) {
         else if (code === "WASHER_DISC") res = ff.fWasherDisc(F.washer[10]);
         else if (code === "BHOOK") {
           /* ★ 横梁端部钩型挂齿（2026-12-03 用户教学：面B 类三角开孔 90° 折弯成钩齿）。
-             整库低模：单齿 L 折板 ~24 tris × 100,800 件 = 2.4M tris */
-          const geoH = buildBeamHook();
-          geoCache.set(gk, { geo: geoH, mats: mat(DIMS.color.LB8020) });
+             整库低模：单齿 ~90 tris × 100,800 件（修 regex 前此分支从未生效过）。
+             ★ 必须赋给 res（尾部统一 geoCache.set(gk, res)）——此前在分支内直接
+             geoCache.set 又被尾部 undefined 覆盖，双重踩坑。 */
+          res = { geo: buildBeamHook(), mats: mat(DIMS.color.LB8020) };
         }
         geoCache.set(gk, res);
       }
@@ -498,21 +502,25 @@ export function createCore(container) {
       const LB = getRules().place.LB8020;        // ★ 螺栓规则来自规律库
       const zk = b.z_top + LB.bolt_z_off;        // 最顶孔（只装这颗，R-19 第12项）
       const sY = b.side === "front" ? 1 : -1;    // 片深外侧方向（螺栓头侧）
-      /* 【★ 2026-12-03 用户教学落地】钩型挂齿：面B 缺口 90° 折弯成钩齿（非挖空），
-       *   齿沿排向折出 45 朝立柱、末端回折钩进水滴槽（让位 0.74）。
-       *   世界高 678.98/753.94/828.94（=挂片局部 24/99/174+655，间距 75）。
-       *   挂片在梁端：齿根 x = 梁端 ±(挂片厚 3.25)，齿朝榀片中心外侧（±X）。 */
+      /* 【★ 2026-12-03 用户教学落地】钩型挂齿：面B 缺口 90° 折弯成钩齿（非挖空）。
+       *   ★ CAD 实测修正（registry LB8020 面B 外侧子网格）：齿凸出面B 仅 ~5.6、
+       *   总高 ~18、宽 ~22——正视图 "45" 是端板宽度，不是齿长（上一版误读成
+       *   45 长板条 = 用户指正的"一大块长方体"，已废）。
+       *   齿形 = 唇板 + R3.99/R0.74 卷弧 + 下垂挂板（parts.buildBeamHook），
+       *   齿尖越榀片平面 4（穿面板水滴槽）。挂片在梁端：齿根 x = 梁端 ±(挂片厚)。 */
       {
         /* 【★ 网格实测对位 2026-12-03】挂片两面薄板在梁中心 ±990..1001（面B 外表面
          *   ±1001）、挂片中心 = 网格原点（z/y 均居中）。钩齿贴面B 外表面、沿法向 X
-         *   朝外（跨外）伸 45；齿 z = 挂片中心 + 缺口局部偏移（−78.5/−3.5/+71.5，
+         *   朝外凸 ~5；齿 z = 挂片中心 + 缺口局部偏移（−78.5/−3.5/+71.5，
          *   = 挂片局部 24/99/174 − 102.5，间距 75）。 */
         const hookDy = [-78.5, -3.5, 71.5];
         for (const dy of hookDy) {
           for (const sx of [-1, 1]) {
             const rootX = cx + sx * 1001;                    // 齿根 = 面B 外表面
+            /* ★ 左端镜像用 rz=180（翻 X/Y、保 Z）——不能用 ry=180：新齿形 Z 不对称
+             *   （唇板在顶），ry=180 会把左端唇板翻到下面。 */
             put("BHOOK", "fastener", rootX, b.y, b.z_top - 9 + dy,
-                0, sx < 0 ? 180 : 0, 0);                     // 左端齿朝 −X
+                0, 0, sx < 0 ? 180 : 0);                     // 左端齿朝 −X
           }
         }
       }

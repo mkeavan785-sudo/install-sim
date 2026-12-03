@@ -8925,8 +8925,11 @@
    "hook": {
     "kind": "folded_90deg",
     "count_per_tab": 3,
-    "fold_depth_mm": 45.0,
-    "hook_shape": "R3.99 大弧 + R0.74 小弧同心钩形（与三角开孔细微差距）",
+    "fold_depth_mm": 5.6,
+    "hook_height_mm": 18.0,
+    "hook_width_mm": 22.0,
+    "tip_past_frame_mm": 4.0,
+    "hook_shape": "顶部唇板 + R3.99/R0.74 同心弧卷曲 + 下垂挂板（钩口朝下承载）",
     "world_y": [
      678.98,
      753.94,
