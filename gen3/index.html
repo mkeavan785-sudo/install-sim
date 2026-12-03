@@ -51,6 +51,23 @@
   /* ---------- DIY 特写模式覆盖层 ---------- */
   #diyOverlay{position:absolute;inset:0;z-index:50;display:none;background:#0d1218}
   #diyOverlay.open{display:block}
+  /* 两幕切换：lib-home 类 = 第一幕（物料浏览），否则 = 第二幕（详情工作台） */
+  #diyOverlay.lib-home #libDetail{display:none}
+  #diyOverlay:not(.lib-home) #libHome{display:none}
+  #libHome{position:absolute;inset:0;overflow-y:auto;background:#0d1117}
+  #libHead{display:flex;align-items:center;gap:12px;padding:14px 18px;
+    background:rgba(10,14,18,.9);border-bottom:1px solid #2b333c;position:sticky;top:0;z-index:2}
+  #libHead b{color:#ffd76a;font-size:16px}
+  #libHead .pnote{flex:1;margin:0}
+  #libHead .pclose{background:none;border:0;color:#8a94a2;font-size:20px;cursor:pointer}
+  #libGrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:14px;padding:18px}
+  .libCard{background:#161d26;border:1px solid #232a32;border-radius:10px;padding:10px;
+    cursor:pointer;text-align:center;transition:border-color .15s,background .15s}
+  .libCard:hover{border-color:#ffd76a;background:#1c2530}
+  .libThumb{min-height:130px;display:flex;align-items:center;justify-content:center}
+  .libThumb img{width:100%;border-radius:6px;background:#0d1117}
+  .libName{color:#e6ebf2;font-size:13px;margin-top:7px;line-height:1.35}
+  .libCode{color:#79838f;font-size:11px;margin-top:3px}
   #diyViewport{position:absolute;inset:0}
   #diyTop{position:absolute;left:0;right:0;top:0;z-index:52;display:flex;gap:6px;flex-wrap:wrap;
     align-items:center;padding:8px 12px;background:rgba(10,14,18,.85);border-bottom:1px solid #2b333c}
@@ -215,6 +232,7 @@
 </div>
 
 <button id="btnMat" title="物料库：全部模型小样/编号/详细数据/导入场景">📦 物料库</button>
+<button id="btnStudyLib" title="识图物料库：第一幕全部构件浏览 → 点击进入第二幕识图工作台（三视图模型+标注图纸+AI建模/安装理解+解读框）">📚 识图物料库</button>
 <div id="matPanel">
   <div id="matHead"><b>物料库</b>
     <button class="pclose" id="matClose" title="关闭">×</button></div>
@@ -237,12 +255,22 @@
 
 
 <div id="diyOverlay">
+  <!-- ===== 第一幕：物料全浏览（点击卡片 → 第二幕详情） ===== -->
+  <div id="libHome">
+    <div id="libHead"><b>📚 物料库 · 全部构件</b>
+      <span class="pnote">点击任意构件 → 全幕切换到识图工作台（三视图模型 · 标注图纸 · AI 建模/安装理解 · 解读框）</span>
+      <button class="pclose" id="libClose" title="关闭">×</button></div>
+    <div id="libGrid"><div class="pnote" style="padding:24px">生成构件小样中…</div></div>
+  </div>
+  <!-- ===== 第二幕：构件详情工作台（原 DIY 特写） ===== -->
+  <div id="libDetail">
   <div id="diyViewport"></div>
   <div id="diyDims"></div>
   <div id="diyHint" style="position:absolute;left:50%;bottom:10px;transform:translateX(-50%);z-index:52;color:#79838f;font-size:12px">拖彩色轴=移动 · 拖圆环=旋转 · 「✚开孔」后点板面=加孔位 · 点孔位标记选孔(B=装拆螺栓) · Ctrl+Z=撤销 · Esc=退出</div>
   <div id="diyTop">
     <b id="diyName">DIY 特写</b><em id="diyCode"></em>
     <span id="diyApplyStat"></span>
+    <button id="diyBack" title="返回第一幕：物料全浏览">← 返回浏览</button>
     <button id="diyMove" class="on" title="移动轴（选中结构后出现三色箭头，拖箭头沿轴移动）">✥ 移动轴</button>
     <button id="diyRotate" title="旋转轴（选中结构后出现三色圆环，拖环绕轴旋转）">⟳ 旋转轴</button>
     <button id="diyHoleTool" title="开孔工具：点构件表面即生成孔位（黑色球体标记），选中后可装螺栓螺母">✚ 开孔</button>
@@ -302,7 +330,9 @@
         <div class="psec">三视图视角（点击吸附相机 · 与标注图纸并排对照）</div>
         <div id="stuViews" style="display:flex;gap:6px;flex-wrap:wrap"></div>
         <div class="pnote" id="stuViewDesc" style="margin:6px 0"></div>
-        <div class="psec">标注图纸（当前视图 · 每块结构已写明是什么）</div>
+        <div class="psec">三视图模型（点击切换主视口视角 · 与标注图纸联动）</div>
+      <div id="stuTri" style="display:flex;gap:6px;flex-wrap:wrap"></div>
+      <div class="psec">标注图纸（当前视图 · 每块结构已写明是什么）</div>
         <img id="stuImg" alt="标注图纸" style="width:100%;border-radius:8px;cursor:zoom-in">
         <div class="pnote" id="stuImgNone" style="display:none">（该码暂无标注图纸——视图方向也标了"待确认"，请在解读框写明）</div>
         <div class="psec">几何拆解（按字母分区 · 点击 3D 高亮对照）</div>
@@ -331,6 +361,7 @@
       <div class="pnote">螺栓开关仅作用于本特写场景（沙盒）；位姿可用「应用位姿到整库」写回该实例。</div>
     </div>
   </div>
+  </div><!-- /libDetail -->
 </div>
 
 <script type="importmap">

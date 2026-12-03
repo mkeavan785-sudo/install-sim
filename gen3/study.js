@@ -294,6 +294,8 @@ export function createStudy(api) {
       };
     });
     $("#stuRegionNote").textContent = "点击字母按钮高亮对应结构（其余变半透明），再对照标注图纸写解读。";
+    /* 三视图模型小样（点击切换主视口视角，与图纸联动） */
+    renderTriptych(defs);
     /* 逻辑区 */
     $("#stuLogic").textContent = defs.logic;
     /* 解读框：预填 AI 当前理解（按视图+拆解分节），用户改完保存 */
@@ -330,6 +332,55 @@ export function createStudy(api) {
     for (const d of defs.regions) L.push(`【拆解${d.id} ${d.name}】${d.note}`);
     L.push("【其他纠正】（自由填写：尺寸/方向/形状/装配……）");
     return L.join("\n\n");
+  }
+
+  /* ---- 三视图模型小样（★ 用户需求「配所有模型、三视图模型」）：
+   *   共享离屏渲染器，对当前构件几何按各视图方向出小图；点击 = 主视口吸附该视图 ---- */
+  let triR = null, triScene = null, triCam = null;
+  function renderTriptych(defs) {
+    const box = $("#stuTri");
+    box.innerHTML = "";
+    const geo = api.getGeo();
+    if (!geo) { box.innerHTML = '<div class="pnote">（该码暂无几何）</div>'; return; }
+    if (!triR) {
+      triR = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+      triR.setSize(210, 150);
+      triR.setClearColor(0x0d1117);
+      triScene = new THREE.Scene();
+      triScene.add(new THREE.HemisphereLight(0xcfd8e3, 0x2a2f36, 1.05));
+      const dl = new THREE.DirectionalLight(0xffffff, 1.6);
+      dl.position.set(1, -1.4, 1.6);
+      triScene.add(dl);
+      triCam = new THREE.PerspectiveCamera(38, 210 / 150, 1, 1e5);
+      triCam.up.set(0, 0, 1);
+    }
+    geo.computeBoundingBox();
+    const bb = geo.boundingBox;
+    const c = bb.getCenter(new THREE.Vector3());
+    const size = bb.getSize(new THREE.Vector3()).length();
+    const mesh = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({
+      color: 0xd88a3a, side: THREE.DoubleSide,
+    }));
+    mesh.position.set(-c.x, -c.y, -c.z);          // 居中（借用 mesh.position 平移）
+    triScene.add(mesh);
+    for (const v of defs.views.slice(0, 3)) {      // 正/侧/俯 三视图
+      const dirN = new THREE.Vector3(...v.dir).normalize();
+      const dir = dirN.clone().multiplyScalar(Math.max(size * 1.15, 300));
+      triCam.position.copy(dir);
+      /* up 通用化：视线接近 ±Z（俯/仰视）时改用 Y 作屏幕上方向，否则 Z */
+      triCam.up.set(0, 0, 1);
+      if (Math.abs(dirN.z) > 0.9) triCam.up.set(0, 1, 0);
+      triCam.lookAt(0, 0, 0);
+      triR.render(triScene, triCam);
+      const url = triR.domElement.toDataURL("image/png");
+      const cell = document.createElement("div");
+      cell.style.cssText = "cursor:pointer;text-align:center";
+      cell.innerHTML = `<img src="${url}" style="width:130px;border-radius:6px;background:#0d1117">` +
+        `<div style="color:#8a94a2;font-size:11px">${v.label}</div>`;
+      cell.addEventListener("click", () => snapView(v));
+      box.appendChild(cell);
+    }
+    triScene.remove(mesh);
   }
 
   return { refresh, highlight, dispose: unmount,

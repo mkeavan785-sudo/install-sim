@@ -35,6 +35,7 @@ import { CODE_NAME } from "./core.js";
 import { getRules } from "./rules.js";
 import { decompDefs, hasDecomp, drawingOf, buildUnderstanding } from "./modules.js";
 import { createStudy } from "./study.js";
+import { createLibrary } from "./lib.js";
 import { pushUndo } from "./undo.js";
 
 const $ = (s) => document.querySelector(s);
@@ -154,8 +155,8 @@ export function createDiy(core, ui) {
   }
 
   /* ------------------------------------------------------------ 进入 / 退出 */
-  async function enter(code, instanceId) {
-    if (!DIY_OK(code)) { alert("紧固件是附件，不进 DIY 特写。请选柱/梁/挂片/斜撑/底脚等结构件。"); return; }
+  async function enter(code, instanceId, fromLib = false) {
+    if (!fromLib && !DIY_OK(code)) { alert("紧固件是附件，不进 DIY 特写。请选柱/梁/挂片/斜撑/底脚等结构件。"); return; }
     if (active) exit();
     await ensureRegistry();
     SNAP_PHASE = getRules().meta.snap_phase;
@@ -206,8 +207,9 @@ export function createDiy(core, ui) {
     controls.target.copy(partStartPos);
     controls.update();
 
-    /* 覆盖层 */
+    /* 覆盖层：第二幕（详情工作台） */
     $("#diyOverlay").classList.add("open");
+    $("#diyOverlay").classList.remove("lib-home");
     $("#diyName").textContent = (CODE_NAME[code] || code) + " · #" + instanceId;
     $("#diyCode").textContent = code;
     snapOn = SNAP_PHASE[code] !== undefined;
@@ -234,6 +236,7 @@ export function createDiy(core, ui) {
   function exit() {
     active = false;
     $("#diyOverlay").classList.remove("open");
+    $("#diyOverlay").classList.remove("lib-home");
     $("#diyHolePanel").classList.remove("open");
     renderer.domElement.remove();
     study.dispose();                       // 拆解高亮层随主角退场
@@ -1162,6 +1165,21 @@ export function createDiy(core, ui) {
     toast: toast2,
   });
 
+  /* ---- 识图物料库 · 第一幕（★ 2026-12-03 重写 DIY 为两幕式物料库） ---- */
+  const library = createLibrary({
+    enterFromLib: (code) => enter(code, -1, true),   // 库内点击 = 虚拟样本进第二幕
+    getGeoFor: (code) => { const g = diyGeo(code); return g ? g.geo : null; },
+    getCount: (code) => (core.instances.get(code)?.list.length || 0),
+  });
+  /** 打开第一幕：物料全浏览（先退当前特写释放内存） */
+  function showLibrary() {
+    if (active) exit();
+    $("#diyOverlay").classList.add("open", "lib-home");
+    library.openHome();
+  }
+  $("#diyBack").addEventListener("click", showLibrary);
+  $("#libClose").addEventListener("click", () => $("#diyOverlay").classList.remove("open", "lib-home"));
+
   function resize() {
     const box = $("#diyViewport");
     const w = box.clientWidth, h = box.clientHeight;
@@ -1327,7 +1345,7 @@ export function createDiy(core, ui) {
   });
   addEventListener("keydown", (e) => { if (active && e.key === "Escape") exit(); });
 
-  return { enter, exit, toggleModify, get active() { return active; },
+  return { enter, exit, toggleModify, showLibrary, get active() { return active; },
     get modifyMode() { return modifyMode; },
     get study() { return study; },
     get _dbg() { return { scene, ghosts, holeMarkers, modules, part, camera, renderer, controls }; } };
