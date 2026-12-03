@@ -491,7 +491,10 @@ export function createCore(container) {
        *   back 排开口朝另一侧 → rz=180（翻 X/Y，高度不动）。
        *   螺栓（R-19 验收器第 12 项）：**只装最顶孔**（z=梁高中心+42 = 802），
        *   轴沿**片深**（11-30 结论被 12-01 错改、R-19 恢复），4 颗/梁 = 33600 = BOM ✔ */
-      put("LB8020", "beam", cx, b.y, b.z_top, 0, 0, b.side === "back" ? 180 : 0);
+      /* 【★ 网格基准修正 2026-12-03】registry LB8020 原点 = 挂片中心（网格实测：
+       *   挂片 z ±102.5 中心 0、梁体 z +9.0）⇒ 摆 z = b.z_top − 9 让梁体中心
+       *   回到 b.z_top（此前直接对 b.z_top = 梁体画高 9mm 的隐藏 bug） */
+      put("LB8020", "beam", cx, b.y, b.z_top - 9, 0, 0, b.side === "back" ? 180 : 0);
       const LB = getRules().place.LB8020;        // ★ 螺栓规则来自规律库
       const zk = b.z_top + LB.bolt_z_off;        // 最顶孔（只装这颗，R-19 第12项）
       const sY = b.side === "front" ? 1 : -1;    // 片深外侧方向（螺栓头侧）
@@ -500,17 +503,16 @@ export function createCore(container) {
        *   世界高 678.98/753.94/828.94（=挂片局部 24/99/174+655，间距 75）。
        *   挂片在梁端：齿根 x = 梁端 ±(挂片厚 3.25)，齿朝榀片中心外侧（±X）。 */
       {
-        const R2 = getRules();
-        const hk = R2.fastener?.beam_hook?.hook || {};
-        const ysW = hk.world_y || [678.98, 753.94, 828.94];
-        /* 挂片区在梁端内侧 45（beam_step：挂片区 9.2..54.2，梁体起 54.2）；
-         * 齿从挂片面B（内侧 ~14 处）折出、朝立柱（跨外）回伸 45，越过榀片平面钩进水滴槽 */
-        for (const wz of ysW) {
-          for (const endX of [b.x, b.x + bayW]) {
-            const inward = endX === b.x ? 1 : -1;            // 朝跨内
-            const rootX = endX + inward * 14;                // 齿根 = 挂片面B
-            put("BHOOK", "fastener", rootX, b.y, b.z_top + (wz - 760),
-                0, inward > 0 ? 180 : 0, 0);
+        /* 【★ 网格实测对位 2026-12-03】挂片两面薄板在梁中心 ±990..1001（面B 外表面
+         *   ±1001）、挂片中心 = 网格原点（z/y 均居中）。钩齿贴面B 外表面、沿法向 X
+         *   朝外（跨外）伸 45；齿 z = 挂片中心 + 缺口局部偏移（−78.5/−3.5/+71.5，
+         *   = 挂片局部 24/99/174 − 102.5，间距 75）。 */
+        const hookDy = [-78.5, -3.5, 71.5];
+        for (const dy of hookDy) {
+          for (const sx of [-1, 1]) {
+            const rootX = cx + sx * 1001;                    // 齿根 = 面B 外表面
+            put("BHOOK", "fastener", rootX, b.y, b.z_top - 9 + dy,
+                0, sx < 0 ? 180 : 0, 0);                     // 左端齿朝 −X
           }
         }
       }
