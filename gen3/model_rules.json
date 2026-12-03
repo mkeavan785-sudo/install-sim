@@ -8925,11 +8925,15 @@
    "hook": {
     "kind": "folded_90deg",
     "count_per_tab": 3,
-    "fold_depth_mm": 5.6,
-    "hook_height_mm": 18.0,
+    "fold_depth_mm": 6.6,
+    "hook_kind": "rolled_curl",
+    "roll_axis_slant_deg": 50.0,
+    "roll_outer_r": 6.3,
+    "roll_width": 16.0,
+    "hook_height_mm": 19.2,
     "hook_width_mm": 22.0,
     "tip_past_frame_mm": 4.0,
-    "hook_shape": "顶部唇板 + R3.99/R0.74 同心弧卷曲 + 下垂挂板（钩口朝下承载）",
+    "hook_shape": "开孔处板材卷成斜轴滚边钩（两端回板面、同心弧圈距=板厚，图纸 R3.99/R0.74 = 相邻两圈标注）；二代唇板+挂板已废",
     "world_y": [
      678.98,
      753.94,

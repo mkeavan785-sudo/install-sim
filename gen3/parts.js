@@ -469,43 +469,45 @@ export function buildSimpleBox(kind) {
 
 /** 横梁端部钩型挂齿组（★ 2026-12-03 用户亲授三视图定案）。
  *  面B（挂片 41×205 板）上 3 组"类三角开孔"区域 90° 折弯成钩齿（非挖空！），
- *  钩进立柱前面板水滴槽（世界高 678.98/753.94/828.94，间距 75，让位 0.74）。
- *  【★★ 2026-12-03 二次修正（用户指正"放一大块长方体干嘛"）】
- *  CAD 实测（registry.json LB8020 面B 外侧子网格 420 顶点）：齿凸出面B 仅 ~5.6、
- *  总高 ~18、Y 向宽 ~22、齿尖越榀片平面 4；正视图 "45" 是**端板宽度**，
- *  上一版误读为齿长 → 做成 45×16 大板条 = 用户骂的长方体。已废。
- *  真形 = 顶部水平唇板（穿面板水滴槽、上表面承载）+ R外3.99/R内0.74 同心弧
- *  卷曲 + 下垂挂板（挂板外侧面 u∈[1.75,5]，卡槽位）。
- *  局部系：+X = 朝立柱（齿伸出方向）、Y = 片深（宽 22 偏置按 CAD −15.8..+6.2）、
- *  Z = 高（±9 居中，core 按 3 缺口高度 × 2 端实例化）。
- *  低模单齿 ~90 tris × 50400 件。 */
+ *  钩进立柱前面板水滴槽（世界高间距 75，让位 0.74）。
+ *  【★★ 2026-12-03 三次修正（用户指令"自己对着图纸纠错"）】
+ *  CAD 实测逐 y 切片（registry.json LB8020 面B 外侧 295 顶点）：
+ *  - y=+6 切片 = 闭合椭圆弧（长半轴 9.6 × 短半轴 5.7）；
+ *  - y=−14 切片 = 多圈同心弧，圈距 ≈3.25 = 板厚（图纸 R3.99/R0.74 = 相邻两圈！）；
+ *  - z≈36 与 z≈54 两端都回到板面（开孔两侧 sheet 相连）；
+ *  ⇒ 真形 = 板材在开孔处 **卷成的滚边钩（斜轴卷卷）**：
+ *    卷轴在板平面内斜置 ~50°（自 Y 向 Z），卷圈外 R≈6.3、板厚 3.25、
+ *    沿轴宽 ~16，卷心距面B ~0.3 → 凸出 6.6（CAD 实测 1001..1006.6），
+ *    Y 带宽 ~22（CAD −15.8..+6.4，中心 −4.7）。
+ *    二代"顶唇板+直挂板"与图纸斜条不符，报废。
+ *  低模：300° 环形弧挤出（ExtrudeGeometry），旋 X(−40°) 让挤出向 = 斜置卷轴。
+ *  注：registry 网格自带 1 个卷边但 z 位置是 gen2 自身错位（局部 +44.5 ≠ 教学
+ *  三齿位 −78.5/−3.5/+71.5），按"用户亲授 > CAD"保留网格原样、3 齿按教学位摆放。
+ *  局部系：+X = 朝立柱、Y = 片深、Z = 高（原点 = 齿/开孔中心，core 按 3 齿位实例化）。 */
 export function buildBeamHook() {
   const T = 3.25;                     // 板厚（图纸挂片厚 3.25）
-  const ROUT = 3.99, RIN = 0.74;      // 折弯同心弧（图纸 R3.99+R0.74）
-  const TIP = 5;                      // 齿凸出面B 总深（CAD 实测 5.6，低模取 5）
-  const H = 9;                        // 半高：齿总高 18（CAD z 36..54 → 18.4）
-  const W = 22;                       // Y 向宽（CAD 实测 ~22.2）
-  const yOff = 6.4;                   // CAD Y 偏置：宽度区间 [−15.8, +6.4]
-  /* 2D 轮廓 (u=X 朝立柱, v=Z 高)；卷曲弧圆心 C=(TIP−ROUT, H−ROUT)=(1.01, 5.01)，
-     外弧 R3.99 与唇板顶(v=H)/挂板外侧面(u=TIP) 相切、内弧 R0.74 与唇板底/
-     挂板内侧面(u=TIP−T) 相切 —— 全部相切由 TIP−ROUT、H−ROUT 自动满足 */
-  const cu = TIP - ROUT, cv = H - ROUT;
+  const ROUT = 6.3, RIN = 3.05;       // 卷圈外/内半径（圈距=板厚；图纸同心弧 R3.99/R0.74 为相邻圈标注）
+  const XC = 0.3;                     // 卷心距面B（CAD 实测凸出 6.6 = 0.3+6.3）
+  const YC = -4.7;                    // 卷心 Y 偏置（CAD 带 −15.8..+6.4 的中心）
+  const SLANT = 50;                   // 卷轴斜角（自 Y 向 Z，CAD 椭圆拟合）
+  const LEN = 16;                     // 沿轴卷宽（CAD 椭圆反推）
+  const ARC = 300;                    // 卷弧包角（°），缺口朝 −X（埋入板后侧，被板/梁端遮住）
+  /* 2D 环形弧（shape XY 平面 = 卷圈平面），挤出沿 shape Z = 卷轴方向 */
+  const gap = (360 - ARC) / 2;        // 缺口半角 30°，中心在 180°（−X 侧）
+  const a0 = 180 + gap, a1 = 180 - gap + 360;   // 210° → 510°(=150°)，逆时针 300°
   const s = new THREE.Shape();
-  s.moveTo(-T, H);                                  // 根 pad 顶（埋入挂片面B）
-  s.lineTo(cu, H);                                  // 唇板顶边 → 外弧切点
-  s.absarc(cu, cv, ROUT, Math.PI / 2, 0, true);     // 外弧 90° 卷到挂板外侧
-  s.lineTo(TIP, -H);                                // 挂板外侧面下垂（卡槽）
-  s.lineTo(TIP - T, -H);                            // 挂板底（厚=T）
-  s.lineTo(TIP - T, cv);                            // 挂板内侧面 → 内弧切点
-  s.absarc(cu, cv, RIN, 0, Math.PI / 2, false);     // 内弧 90° 回到唇板底
-  s.lineTo(-T, H - T);                              // 唇板底边 → 回板内
-  s.closePath();                                    // 板内背面上收
+  s.absarc(0, 0, ROUT, a0 * Math.PI / 180, a1 * Math.PI / 180, false);
+  s.absarc(0, 0, RIN, a1 * Math.PI / 180, a0 * Math.PI / 180, true);
+  s.closePath();
   const g = new THREE.ExtrudeGeometry(s, {
-    depth: W, bevelEnabled: false, curveSegments: 5,
+    depth: LEN, bevelEnabled: false, curveSegments: 7,
   });
-  /* 轮廓面 (u,v,w∈[0,W]) → 世界 (x=u, y=−w+yOff, z=v)：rotateX(π/2) 后 y∈[−W,0] */
-  g.rotateX(Math.PI / 2);
-  g.translate(0, yOff, 0);                          // y ∈ [−15.6, +6.4] = CAD 实测
+  g.translate(0, 0, -LEN / 2);                       // 卷轴居中
+  /* 挤出向(shape Z) → 斜置卷轴 (0, cos50°, sin50°)：rotateX(−40°)
+     （推导：rotX(α) 把 z 轴映到 (0,−sinα,cosα)，令 = (0,cos50,sin50) ⇒ α=−40°；
+       同时 shape Y → (0,sin50,−cos50) = 卷平面内的板面内垂直方向 ✓） */
+  g.rotateX(-(90 - SLANT) * Math.PI / 180);
+  g.translate(XC, YC, 0);                            // 卷心 (0.3, −4.7, 0)
   g.computeVertexNormals();
   return g;
 }
