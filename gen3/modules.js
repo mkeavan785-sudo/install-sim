@@ -77,15 +77,16 @@ export function hasDecomp(code) {
   return code === "LB8020" || code === "LP0101";
 }
 
-/** 官方零件图映射（gen3/drawings/） */
+/** 官方零件图映射（gen3/drawings/）—— ★ 2026-12-03 改用标注版
+ *  （每张图上每个视图块已写明是三视图的哪个面，annotate_drawings.py 生成） */
 export function drawingOf(code) {
   return {
-    LB8020: "LB8020_SYA4_H.png",
-    HB2002: "HB2002_SYA4_H.png", HB2002_UP: "HB2002_SYA4_H.png",
-    HB2002_LAST: "HB2002_SYA4_H.png", HB2002_H: "HB2002_SYA4_H.png",
-    LP0101: "LP0101_L001_SYA4_H.png",
-    ZP1110: "ZP1110_SYA4_H.png",
-    ZP6106: "ZP6106_SYA4_H.png",
+    LB8020: "LB8020_SYA4_H_anno.png",
+    HB2002: "HB2002_SYA4_H_anno.png", HB2002_UP: "HB2002_SYA4_H_anno.png",
+    HB2002_LAST: "HB2002_SYA4_H_anno.png", HB2002_H: "HB2002_SYA4_H_anno.png",
+    LP0101: "LP0101_L001_SYA4_H_anno.png",
+    ZP1110: "ZP1110_SYA4_H_anno.png",
+    ZP6106: "ZP6106_SYA4_H_anno.png",
   }[code] || null;
 }
 
