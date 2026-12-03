@@ -466,3 +466,50 @@ export function buildSimpleBox(kind) {
   tagMaterial(g, 0);
   return g;
 }
+
+/** 横梁端部钩型挂齿组（★ 2026-12-03 用户亲授三视图定案）。
+ *  面B（挂片 41×205 板）上 3 组"类三角开孔"区域 90° 折弯成钩齿（非挖空！）：
+ *  齿板从挂片面B 沿排向（X）折出 45，末端回折成钩，钩进立柱前面板水滴槽
+ *  （世界高 678.98/753.94/828.94，间距 75，与槽尖让位 0.74）。
+ *  低模：每齿 = 竖板(齿板 16×45×3.25) + 回折钩板(16×12×3.25) 的 L 形折板。
+ *  局部系：+X = 朝立柱方向（齿伸出方向）、Y = 高、Z = 片深；原点 = 齿根（面B 表面）。
+ *  返回单齿几何（core 按 3 高度 × 2 端实例化）。 */
+export function buildBeamHook() {
+  const T = 3.25;
+  const parts = [];
+  // 齿板：沿 +X 伸 45、高 16（缺口区高）
+  const plate = new THREE.BoxGeometry(45, 16, T);
+  plate.translate(22.5, 0, 0);
+  parts.push(plate);
+  // 回折钩板：末端沿 +Z 回折 12（钩口咬立柱面板边）
+  const hook = new THREE.BoxGeometry(12, 16, T);
+  hook.rotateY(Math.PI / 2);
+  hook.translate(45 - T / 2, 0, 6 + T / 2);
+  parts.push(hook);
+  const g = mergeN2(parts);
+  return g;
+}
+/** 轻量合并（单材质、全 groups→0）：fastener_family 风格。 */
+function mergeN2(list) {
+  let vcount = 0;
+  const prepd = list.map((g) => {
+    const ng = g.index ? g.toNonIndexed() : g;
+    ng.clearGroups();
+    ng.addGroup(0, ng.attributes.position.count, 0);
+    return ng;
+  });
+  vcount = prepd.reduce((s2, g) => s2 + g.attributes.position.count, 0);
+  const pos = new Float32Array(vcount * 3), nor = new Float32Array(vcount * 3);
+  const out = new THREE.BufferGeometry();
+  let o = 0;
+  prepd.forEach((g, i) => {
+    const n = g.attributes.position.count;
+    pos.set(g.attributes.position.array, o * 3);
+    nor.set(g.attributes.normal.array, o * 3);
+    out.addGroup(o, n, i);
+    o += n;
+  });
+  out.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+  out.setAttribute("normal", new THREE.BufferAttribute(nor, 3));
+  return out;
+}

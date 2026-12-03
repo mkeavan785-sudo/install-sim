@@ -27,7 +27,7 @@ import {
   buildColumn, buildBrace, buildBeamBody, buildBracket,
   buildBolt, buildWasher, buildNut, buildSimpleBox,
   buildHexBolt, buildFlangeNut, buildPlainWasher, buildSpringWasher,
-  buildHexNut1, buildAnchorChem, buildBraceWasher,
+  buildHexNut1, buildAnchorChem, buildBraceWasher, buildBeamHook,
 } from "./parts.js";
 import {
   columnFaceTexture, columnLegTexture, bracketFaceTexture, beamTeethTexture,
@@ -48,6 +48,7 @@ export const CODE_NAME = {
   WASHER_M12: "平垫圈 M12", NUT_M12: "法兰螺母 M12",
   SPRING_W10: "弹簧垫圈 M10", HP1002: "斜撑大垫圈 Φ42×Φ11",
   ANCHOR_M16: "化学锚栓 M16×250(埋130)",
+  BHOOK: "横梁钩型挂齿(折弯)",
   BOLT_H: "六角头螺栓(半牙)", HX70: "内六角圆柱头", HX70F: "沉头内六角", HX70P: "盘头内六角",
   FLANGE_B: "六角法兰螺栓", CARRIAGE: "马车螺栓(方颈)", ANCHOR_L: "地脚螺栓(L型)",
   STUD: "双头螺柱", U_BOLT: "U 型螺栓(抱箍)", EYE_BOLT: "吊环螺栓", TBOLT: "T 型螺栓",
@@ -344,6 +345,12 @@ export function createCore(container) {
         else if (code === "WASHER_TOOTH") res = ff.fWasherTooth(F.washer[10]);
         else if (code === "WASHER_STOP") res = ff.fWasherStop(F.washer[16]);
         else if (code === "WASHER_DISC") res = ff.fWasherDisc(F.washer[10]);
+        else if (code === "BHOOK") {
+          /* ★ 横梁端部钩型挂齿（2026-12-03 用户教学：面B 类三角开孔 90° 折弯成钩齿）。
+             整库低模：单齿 L 折板 ~24 tris × 100,800 件 = 2.4M tris */
+          const geoH = buildBeamHook();
+          geoCache.set(gk, { geo: geoH, mats: mat(DIMS.color.LB8020) });
+        }
         geoCache.set(gk, res);
       }
       const res = geoCache.get(gk);
@@ -488,6 +495,25 @@ export function createCore(container) {
       const LB = getRules().place.LB8020;        // ★ 螺栓规则来自规律库
       const zk = b.z_top + LB.bolt_z_off;        // 最顶孔（只装这颗，R-19 第12项）
       const sY = b.side === "front" ? 1 : -1;    // 片深外侧方向（螺栓头侧）
+      /* 【★ 2026-12-03 用户教学落地】钩型挂齿：面B 缺口 90° 折弯成钩齿（非挖空），
+       *   齿沿排向折出 45 朝立柱、末端回折钩进水滴槽（让位 0.74）。
+       *   世界高 678.98/753.94/828.94（=挂片局部 24/99/174+655，间距 75）。
+       *   挂片在梁端：齿根 x = 梁端 ±(挂片厚 3.25)，齿朝榀片中心外侧（±X）。 */
+      {
+        const R2 = getRules();
+        const hk = R2.fastener?.beam_hook?.hook || {};
+        const ysW = hk.world_y || [678.98, 753.94, 828.94];
+        /* 挂片区在梁端内侧 45（beam_step：挂片区 9.2..54.2，梁体起 54.2）；
+         * 齿从挂片面B（内侧 ~14 处）折出、朝立柱（跨外）回伸 45，越过榀片平面钩进水滴槽 */
+        for (const wz of ysW) {
+          for (const endX of [b.x, b.x + bayW]) {
+            const inward = endX === b.x ? 1 : -1;            // 朝跨内
+            const rootX = endX + inward * 14;                // 齿根 = 挂片面B
+            put("BHOOK", "fastener", rootX, b.y, b.z_top + (wz - 760),
+                0, inward > 0 ? 180 : 0, 0);
+          }
+        }
+      }
       for (const px of [b.x + 30, b.x + bayW - 30]) {
         for (const bx of [px - LB.bolt_x_pair, px + LB.bolt_x_pair]) {  // 背靠背夹腿
           put("BOLT", "fastener", bx, b.y + sY * LB.bolt_y_out, zk, -90 * sY, 0, 0);
@@ -564,6 +590,10 @@ export function createCore(container) {
       const nHP = instances.get("HP1002").list.length;
       if (nHP !== nBraceHoles)
         warn.push(`HP1002 大垫圈 ${nHP} ≠ 斜撑端孔 ${nBraceHoles}`);
+      /* 钩型挂齿（2026-12-03 用户教学定案）：每梁 3 高 × 2 端 = 6 */
+      const nHook = instances.get("BHOOK").list.length;
+      if (nHook !== 6 * wh.beams.length)
+        warn.push(`钩型挂齿 ${nHook} ≠ 6×梁数 ${6 * wh.beams.length}`);
       for (const b2 of bolts.list)
         if (Math.abs(((b2.z % 75) + 75) % 75 - 52) > 0.6)
           { warn.push(`螺栓 z=${b2.z} 相位 ≠ 52(mod75)`); break; }
