@@ -34,6 +34,7 @@ import {
 import { CODE_NAME } from "./core.js";
 import { getRules } from "./rules.js";
 import { decompDefs, hasDecomp, drawingOf, buildUnderstanding } from "./modules.js";
+import { createStudy } from "./study.js";
 import { pushUndo } from "./undo.js";
 
 const $ = (s) => document.querySelector(s);
@@ -235,6 +236,7 @@ export function createDiy(core, ui) {
     $("#diyOverlay").classList.remove("open");
     $("#diyHolePanel").classList.remove("open");
     renderer.domElement.remove();
+    study.dispose();                       // 拆解高亮层随主角退场
     for (const o of dyn) scene.remove(o);
     dyn = [];
     holeMarkers = []; ghosts = []; part = null; body = null; selHole = -1;
@@ -1147,6 +1149,19 @@ export function createDiy(core, ui) {
   }
   renderer.domElement.addEventListener("contextmenu", (e) => e.preventDefault());
 
+  /* ---- 识图工作台（★ 2026-12-03 半 AI 半人工建模训练流）：
+   *   视图吸附 + ABCD 拆解高亮 + 解读框（用户纠正 AI 理解 → 导出 JSON 回灌） ---- */
+  const study = createStudy({
+    getCode: () => partCode,
+    getPart: () => part,
+    getBody: () => body,
+    getCam: () => ({ camera, controls }),
+    getGeo: () => { const g = diyGeo(partCode); return g ? g.geo : null; },
+    isCAD: () => !!(regFullData && regFullData[partCode]),
+    modifyMode: () => modifyMode,
+    toast: toast2,
+  });
+
   function resize() {
     const box = $("#diyViewport");
     const w = box.clientWidth, h = box.clientHeight;
@@ -1191,6 +1206,8 @@ export function createDiy(core, ui) {
     $("#undReset").onclick = () => { ta.value = auto; localStorage.removeItem(uk); };
     /* 反馈栏（追加式列表，localStorage —— 用户写的字永不因刷新消除） */
     refreshFeedback();
+    /* 识图工作台（视图吸附/ABCD 拆解/解读框） */
+    study.refresh();
   }
 
   const fbKey = () => "gen3_diy_feedback_" + partCode;
@@ -1226,7 +1243,7 @@ export function createDiy(core, ui) {
     b.addEventListener("click", () => {
       document.querySelectorAll("#diyTabs button").forEach((x) => x.classList.remove("on"));
       b.classList.add("on");
-      for (const t of ["Asm", "Dwg", "Und"])
+      for (const t of ["Asm", "Dwg", "Und", "Stu"])
         $("#tab" + t).style.display = b.dataset.tab === t.toLowerCase() ? "block" : "none";
     });
   });
@@ -1312,5 +1329,6 @@ export function createDiy(core, ui) {
 
   return { enter, exit, toggleModify, get active() { return active; },
     get modifyMode() { return modifyMode; },
+    get study() { return study; },
     get _dbg() { return { scene, ghosts, holeMarkers, modules, part, camera, renderer, controls }; } };
 }

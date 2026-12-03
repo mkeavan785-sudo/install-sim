@@ -266,6 +266,7 @@
       <button data-tab="asm" class="on">装配</button>
       <button data-tab="dwg">图纸·参数</button>
       <button data-tab="und">理解·反馈</button>
+      <button data-tab="stu">识图台</button>
     </div>
     <div class="pbody">
       <div id="tabAsm">
@@ -296,6 +297,26 @@
           <button id="fbAdd" class="holebtn" style="flex:1">追加反馈</button>
         </div>
         <div id="fbList"></div>
+      </div>
+      <div id="tabStu" style="display:none">
+        <div class="psec">三视图视角（点击吸附相机 · 与标注图纸并排对照）</div>
+        <div id="stuViews" style="display:flex;gap:6px;flex-wrap:wrap"></div>
+        <div class="pnote" id="stuViewDesc" style="margin:6px 0"></div>
+        <div class="psec">标注图纸（当前视图 · 每块结构已写明是什么）</div>
+        <img id="stuImg" alt="标注图纸" style="width:100%;border-radius:8px;cursor:zoom-in">
+        <div class="pnote" id="stuImgNone" style="display:none">（该码暂无标注图纸——视图方向也标了"待确认"，请在解读框写明）</div>
+        <div class="psec">几何拆解（按字母分区 · 点击 3D 高亮对照）</div>
+        <div id="stuRegions" style="display:flex;flex-direction:column;gap:4px"></div>
+        <div class="pnote" id="stuRegionNote" style="margin:6px 0"></div>
+        <div class="psec">AI 的建模与安装逻辑</div>
+        <div class="pnote" id="stuLogic" style="white-space:pre-wrap;margin:2px 0 8px"></div>
+        <div class="psec">你的解读（改我预填的理解 = 教我修模型 · 刷新不丢失）</div>
+        <textarea id="stuText" style="min-height:200px"></textarea>
+        <div style="display:flex;gap:6px;margin-top:6px">
+          <button id="stuSave" class="holebtn" style="flex:1">保存解读</button>
+          <button id="stuExport" class="holebtn" style="flex:1">导出全部解读(JSON)</button>
+        </div>
+        <div class="pnote" id="stuStat"></div>
       </div>
     </div>
   </div>
