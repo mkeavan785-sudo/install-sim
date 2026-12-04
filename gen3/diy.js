@@ -24,7 +24,7 @@ import { buildUnderstanding, drawingOf } from "./modules.js";
 import { createStudy } from "./study.js";
 import { createLibrary, LIB_CODES } from "./lib.js";
 import { createFloatingPanel } from "./panels.js";
-import { pickFolder, boundFolderName, exportPack } from "./modfix.js";
+import { pickFolder, boundFolderName, exportPack, flushToFile } from "./modfix.js";
 
 const $ = (s) => document.querySelector(s);
 const D2R = Math.PI / 180;
@@ -347,9 +347,17 @@ export function createDiy(core) {
     const ta = $("#popEdit");
     ta.value = saved || "";
     ta.placeholder = `在这里纠正/补充你对「${d.name}」的理解，保存后我来吸收……`;
-    $("#popSave").onclick = () => {
+    /* ★ 保存即直写（2026-12-04 用户定稿）：点保存 = 意见立刻落盘本地
+       「模型修改意见」文件夹（首保存弹一次选文件夹，授权长期有效），
+       条目精确指向 {模型码 LB8020, 拆解块 <rid>}——AI 新聊天开工先读该文件夹 */
+    $("#popSave").onclick = async () => {
       localStorage.setItem(key, JSON.stringify({ text: ta.value, ts: new Date().toLocaleString() }));
-      $("#popStat").textContent = "✓ 已保存（已计入修改意见导出）";
+      $("#popStat").textContent = "⏳ 正在写入意见文件夹…";
+      const r = await flushToFile(true);
+      $("#popStat").textContent = r.ok
+        ? "✓ 已保存并直写" + r.where + " —— AI 下次开工优先读取此文件夹"
+        : "✓ 已暂存本地（" + r.where + "）";
+      $("#popStat").style.color = r.ok ? "#7ee2a8" : "#e8c47a";
       $("#popPrev").style.display = ta.value ? "block" : "none";
       $("#popPrev").textContent = "你上次的纠正：" + ta.value;
     };
@@ -526,7 +534,7 @@ export function createDiy(core) {
         localStorage.setItem(fbKey(), JSON.stringify(l)); refreshFeedback(); };
     });
   }
-  $("#fbAdd").addEventListener("click", () => {
+  $("#fbAdd").addEventListener("click", async () => {
     const ta = $("#fbText");
     const text = ta.value.trim();
     if (!text) return;
@@ -535,6 +543,9 @@ export function createDiy(core) {
     localStorage.setItem(fbKey(), JSON.stringify(l));
     ta.value = "";
     refreshFeedback();
+    /* ★ 保存即直写意见文件夹（与弹窗纠正同通道） */
+    const r = await flushToFile(true);
+    toast(r.ok ? "反馈已直写" + r.where : "反馈已暂存本地（" + r.where + "）");
   });
 
   /* tab 切换 */

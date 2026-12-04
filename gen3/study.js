@@ -20,6 +20,7 @@
  * ==========================================================================*/
 import * as THREE from "three";
 import { getRules } from "./rules.js";
+import { flushToFile, exportPack } from "./modfix.js";
 import { drawingOf } from "./modules.js";
 
 const $ = (s) => document.querySelector(s);
@@ -858,30 +859,23 @@ export function createStudy(api) {
     const ta = $("#stuText");
     if (!localStorage.getItem(key)) ta.value = makeTemplate(defs);
     else ta.value = localStorage.getItem(key);
-    $("#stuSave").onclick = () => {
+    /* ★ 保存即直写（2026-12-04 用户定稿）：解读保存 = 落盘意见文件夹 */
+    $("#stuSave").onclick = async () => {
       localStorage.setItem(key, ta.value);
-      $("#stuStat").textContent = "✓ 解读已保存（" + new Date().toLocaleTimeString() + "）——刷新不丢失";
+      $("#stuStat").textContent = "⏳ 正在写入意见文件夹…";
+      const r = await flushToFile(true);
+      $("#stuStat").textContent = r.ok
+        ? "✓ 解读已保存并直写" + r.where + "（" + new Date().toLocaleTimeString() + "）"
+        : "✓ 解读已保存本地（" + r.where + "）";
+      $("#stuStat").style.color = r.ok ? "#7ee2a8" : "#e8c47a";
     };
     /* 导出全部解读 JSON（发给 AI 即被吸收） */
     /* ② 反馈机制优化：「AI 吸收包」一次打包全部反馈（解读/拆解纠正/理解/反馈/修正），
        下载 + 尝试复制到剪贴板——发给 AI 一份即全量吸收，不用挨个键找（设计缺陷②） */
-    $("#stuExport").onclick = () => {
-      const all = {};
-      for (let i = 0; i < localStorage.length; i++) {
-        const k = localStorage.key(i);
-        if (k.startsWith("gen3_")) {
-          try { all[k] = JSON.parse(localStorage.getItem(k)); }
-          catch { all[k] = localStorage.getItem(k); }      // 纯文本键（如解读模板）原样带出
-        }
-      }
-      const txt = JSON.stringify(all, null, 2);
-      const blob = new Blob([txt], { type: "application/json" });
-      const a = document.createElement("a");
-      a.href = URL.createObjectURL(blob);
-      a.download = "gen3_ai_pack.json";
-      a.click();
-      try { navigator.clipboard.writeText(txt); } catch (_) {}
-      $("#stuStat").textContent = "✓ 已导出 gen3_ai_pack.json 并复制到剪贴板 —— 整份发给 AI 即全量吸收";
+    /* 手动兜底导出：与保存即直写同一套固定文件（模型修改意见.json/.md） */
+    $("#stuExport").onclick = async () => {
+      const r = await exportPack();
+      $("#stuStat").textContent = "✓ 已导出到" + r.where + "（" + r.n + " 个模型的意见）";
     };
     /* ③ 模板固化修复：保存过解读的用户也能拿到最新 AI 版（设计缺陷③） */
     $("#stuReset").onclick = () => {
