@@ -79,20 +79,32 @@
   #diyTop .apply{background:#1f4d33;border-color:#2e9e5b;color:#bde8cc}
   #diyApplyStat{color:#7fd1a0;font-size:12px}
   #diyLeft{position:absolute;left:12px;top:52px;z-index:52;width:250px}
-  #diyRight{position:absolute;right:12px;top:52px;z-index:52;width:280px}
-  #diyHolePanel{position:absolute;left:50%;top:52px;transform:translateX(-50%);z-index:53;
-    width:300px;display:none}
-  #diyHolePanel.open{display:block}
-  .diybtn{width:100%;background:#1f3a5f;border:1px solid #3d6ea5;color:#cfe4ff;border-radius:8px;
-    padding:7px 0;margin:8px 0 2px;cursor:pointer;font:inherit}
-  .diybtn:hover{background:#2a4d7d}
+  #diyRight{position:absolute;right:12px;top:52px;z-index:52;width:300px}
+  /* AI 理解弹窗（3D 点选拆解块时出现） */
+  #stuPop{position:absolute;left:16px;bottom:46px;z-index:55;width:330px;display:none;
+    background:rgba(13,18,24,.94);border:1px solid #3d4a56;border-radius:10px;padding:10px 12px}
+  #stuPop.open{display:block}
+  #popHead{display:flex;align-items:center;gap:8px;margin-bottom:4px}
+  #popHead b{color:#ffd76a;font-size:13px;flex:1}
+  #popHead .pclose{background:none;border:0;color:#8a94a2;font-size:16px;cursor:pointer}
+  #stuPop textarea{width:100%}
+  /* DIY 物料库左栏 */
+  #diyLib{position:absolute;left:12px;top:52px;z-index:52;width:190px}
+  #diyLib .phead{display:flex;align-items:center;gap:6px}
+  #diyLib .phead .pclose{display:none}
+  #diyLibList{max-height:52vh;overflow-y:auto}
+  .libRow{cursor:pointer;padding:5px 8px;border-radius:6px;border-bottom:1px dashed #232a32}
+  .libRow:hover{background:#1f2b36}
+  .libRow b{display:block;color:#d8dee6;font-size:12px;font-weight:normal;line-height:1.3}
+  .libRow span{color:#6f7a86;font-size:10px}
+  /* 缩放手柄（panels.js makeResizable 注入 .prs） */
+  .prs{position:absolute;right:2px;bottom:2px;width:18px;height:18px;cursor:nwse-resize;
+    background:linear-gradient(135deg,transparent 50%,#5a6774 50%);border-radius:0 0 8px 0}
   .holebtn{background:#1d252e;border:1px solid #2b333c;color:#c3cbd4;border-radius:6px;
     padding:3px 10px;cursor:pointer;font-size:12px}
   .holebtn:hover{background:#2a333d;color:#fff}
   .hole-row{cursor:pointer}
   .hole-row:hover b{color:#ffd76a}
-  .rotbtn{background:#1d252e;border:1px solid #2b333c;color:#c3cbd4;border-radius:6px;
-    padding:3px 8px;cursor:pointer;font-size:12px;margin-right:4px}
 
   /* ---------- 工具栏（R-21 原则：3 按钮，不喧宾夺主） ---------- */
   #toolbar{position:absolute;left:50%;transform:translateX(-50%);top:12px;z-index:20;
@@ -122,21 +134,6 @@
   .fbtxt{flex:1;color:#d8dee6;font-size:12px;white-space:pre-wrap}
   #diyRight textarea{width:100%;min-height:64px;background:#161c23;border:1px solid #2b333c;
     color:#e6ebf2;border-radius:6px;padding:6px 8px;font:inherit;font-size:12px;resize:vertical}
-
-  /* ---------- 实时尺寸/距离标注（对照图纸修改） ---------- */
-  #diyDims{position:absolute;left:12px;bottom:36px;z-index:52;display:none;
-    background:rgba(10,14,18,.92);border:1px solid #3d6ea5;border-radius:8px;
-    padding:8px 12px;max-width:340px}
-  .dimrow{color:#bde0ff;font-size:12px;line-height:1.7}
-  .dimrow b{color:#ffd76a}
-  .btnrow{display:flex;gap:6px;margin-top:8px}
-  .btnrow button{flex:1}
-  .dangerbtn{background:#4d1f24 !important;border-color:#a53d3d !important;color:#e8bdbd !important}
-  #diyMove.on,#diyRotate.on,#diyHoleTool.on{background:#1f3a5f !important;
-    border-color:#3d6ea5 !important;color:#cfe4ff !important}
-  #diyHoleTool.on{background:#4d3a1f !important;border-color:#a57d3d !important;color:#e8d8bd !important}
-
-  #diyModify.on{background:#1f4d33 !important;border-color:#2e9e5b !important;color:#bde8cc !important}
 
   /* ---------- 物料库 v2（搜索/分类/平滑展开/toast/虚影定位） ---------- */
   #matTabs{display:flex;gap:2px;padding:6px 8px 0;flex-wrap:wrap}
@@ -265,28 +262,19 @@
   <!-- ===== 第二幕：构件详情工作台（原 DIY 特写） ===== -->
   <div id="libDetail">
   <div id="diyViewport"></div>
-  <div id="diyDims"></div>
-  <div id="diyHint" style="position:absolute;left:50%;bottom:10px;transform:translateX(-50%);z-index:52;color:#79838f;font-size:12px">拖彩色轴=移动 · 拖圆环=旋转 · 「✚开孔」后点板面=加孔位 · 点孔位标记选孔(B=装拆螺栓) · Ctrl+Z=撤销 · Esc=退出</div>
+  <div id="diyHint" style="position:absolute;left:50%;bottom:10px;transform:translateX(-50%);z-index:52;color:#79838f;font-size:12px">左键拖动=旋转视角 · 滚轮=缩放 · 左键**单击**构件任意小块=选中并弹出 AI 理解 · Esc=退出</div>
   <div id="diyTop">
-    <b id="diyName">DIY 特写</b><em id="diyCode"></em>
-    <span id="diyApplyStat"></span>
     <button id="diyBack" title="返回第一幕：物料全浏览">← 返回浏览</button>
-    <button id="diyMove" class="on" title="移动轴（选中结构后出现三色箭头，拖箭头沿轴移动）">✥ 移动轴</button>
-    <button id="diyRotate" title="旋转轴（选中结构后出现三色圆环，拖环绕轴旋转）">⟳ 旋转轴</button>
-    <button id="diyHoleTool" title="开孔工具：点构件表面即生成孔位（黑色球体标记），选中后可装螺栓螺母">✚ 开孔</button>
-    <button id="diyModify" title="分解为模块，手动修缮结构（实时尺寸/距离标注，孔位黑球可调）">🛠 模型修正模式</button>
-    <button id="diyConfirm" class="apply" title="只有确认过的修正才会保存并在下次进入自动应用">✓ 确认修正</button>
-    <button id="diyViewFront">正视</button>
-    <button id="diyViewSide">侧视</button>
-    <button id="diyViewIso">轴测</button>
-    <button id="diyAlign">对齐安装位</button>
-    <button id="diyReset">复位位姿</button>
-    <button id="diyApply" class="apply">应用位姿到整库</button>
-    <button id="diyExit">✕ 退出 DIY（Esc）</button>
+    <b id="diyName">识图工作台</b><em id="diyCode"></em>
+    <span id="diyApplyStat"></span>
+    <button id="diyExit">✕ 退出（Esc）</button>
   </div>
-  <div id="diyLeft" class="panel open">
-    <div class="phead"><b>摆弄</b></div>
-    <div class="pbody" id="diyXform"></div>
+  <!-- DIY 默认物料库栏：点击物料即放入画面 -->
+  <div id="diyLib" class="panel open">
+    <div class="phead"><b>物料库</b>
+      <span class="pnote" style="margin:0;flex:1">已放入 <b id="diyLibCount" style="color:#ffd76a">0</b></span>
+      <button class="holebtn" id="diyLibClear">清空</button></div>
+    <div class="pbody" id="diyLibList"></div>
   </div>
   <div id="diyRight" class="panel open">
     <div class="phead"><b>组件展板</b><em id="diyCode2"></em></div>
@@ -302,8 +290,6 @@
         <div class="pnote" id="diyMating" style="margin:2px 0 8px"></div>
         <div class="psec">邻居 ghost（真实相对位置）</div>
         <div id="diyGhosts"></div>
-        <div class="psec" id="diyHolesSec">孔位（点击标记或行）</div>
-        <div id="diyHoles"></div>
       </div>
       <div id="tabDwg" style="display:none">
         <img id="dwgImg" alt="官方零件图" style="width:100%;border-radius:8px;cursor:zoom-in">
@@ -312,13 +298,6 @@
         <div id="tabPar" style="margin-top:8px"></div>
       </div>
       <div id="tabUnd" style="display:none">
-        <div class="psec">AI 当前对该组件的建模理解（具体到每个模块的尺寸出处，可编辑纠正我）</div>
-        <textarea id="undText" style="min-height:150px"></textarea>
-        <div style="display:flex;gap:6px;margin-top:6px">
-          <button id="undSave" class="holebtn" style="flex:1">保存理解</button>
-          <button id="undReset" class="holebtn" style="flex:1">还原为 AI 版</button>
-        </div>
-        <div class="pnote" id="undStat"></div>
         <div class="psec">反馈栏（你写的字不会被刷新消除）</div>
         <textarea id="fbText" placeholder="例如：挂齿应该在背板另一侧 / 孔距实际是 80 不是 75 / 这块板其实是双折臂……"></textarea>
         <div style="display:flex;gap:6px;margin-top:6px">
@@ -327,15 +306,15 @@
         <div id="fbList"></div>
       </div>
       <div id="tabStu" style="display:none">
-        <div class="psec">三视图视角（点击吸附相机 · 与标注图纸并排对照）</div>
+        <div class="psec">三视图视角（点击吸附主视口 · 与标注图纸并排对照）</div>
         <div id="stuViews" style="display:flex;gap:6px;flex-wrap:wrap"></div>
         <div class="pnote" id="stuViewDesc" style="margin:6px 0"></div>
         <div class="psec">三视图模型（点击切换主视口视角 · 与标注图纸联动）</div>
-      <div id="stuTri" style="display:flex;gap:6px;flex-wrap:wrap"></div>
-      <div class="psec">标注图纸（当前视图 · 每块结构已写明是什么）</div>
+        <div id="stuTri" style="display:flex;gap:6px;flex-wrap:wrap"></div>
+        <div class="psec">标注图纸（当前视图 · 每块结构已写明是三视图的哪个面）</div>
         <img id="stuImg" alt="标注图纸" style="width:100%;border-radius:8px;cursor:zoom-in">
         <div class="pnote" id="stuImgNone" style="display:none">（该码暂无标注图纸——视图方向也标了"待确认"，请在解读框写明）</div>
-        <div class="psec">几何拆解（按字母分区 · 点击 3D 高亮对照）</div>
+        <div class="psec">几何拆解（点击字母高亮；也可直接在 3D 里**单击**小块）</div>
         <div id="stuRegions" style="display:flex;flex-direction:column;gap:4px"></div>
         <div class="pnote" id="stuRegionNote" style="margin:6px 0"></div>
         <div class="psec">AI 的建模与安装逻辑</div>
@@ -344,21 +323,26 @@
         <textarea id="stuText" style="min-height:200px"></textarea>
         <div style="display:flex;gap:6px;margin-top:6px">
           <button id="stuSave" class="holebtn" style="flex:1">保存解读</button>
-          <button id="stuExport" class="holebtn" style="flex:1">导出全部解读(JSON)</button>
+          <button id="stuReset" class="holebtn" style="flex:1">还原最新 AI 版</button>
+          <button id="stuExport" class="holebtn" style="flex:1">导出 AI 吸收包</button>
         </div>
         <div class="pnote" id="stuStat"></div>
       </div>
     </div>
   </div>
-  <div id="diyHolePanel" class="panel open">
-    <div class="phead"><b id="diyHoleName">孔位</b><button class="pclose" id="diyHoleClose" title="关闭">×</button></div>
-    <div class="pbody">
-      <div id="diyHoleInfo"></div>
-      <div style="display:flex;gap:6px;margin-top:8px">
-        <button id="diyHoleToggle" class="holebtn" style="flex:1">装/拆螺栓螺母</button>
-        <button id="diyHoleFlip" class="holebtn" style="flex:1">翻转头侧</button>
-      </div>
-      <div class="pnote">螺栓开关仅作用于本特写场景（沙盒）；位姿可用「应用位姿到整库」写回该实例。</div>
+  <!-- AI 理解弹窗：3D 点选拆解块时弹出 -->
+  <div id="stuPop">
+    <div id="popHead"><b id="popName">拆解块</b>
+      <button class="pclose" id="popClose" title="关闭">×</button></div>
+    <div class="psec">AI 对这块的理解</div>
+    <div class="pnote" id="popAi" style="white-space:pre-wrap;margin:2px 0 6px"></div>
+    <div class="pnote" id="popPrev" style="display:none;white-space:pre-wrap;margin:2px 0 6px;
+      background:#1f2b36;border-left:3px solid #ffd76a;padding:6px 8px;border-radius:4px"></div>
+    <div class="psec">你的纠正（直接改 = 教我修模型）</div>
+    <textarea id="popEdit" style="min-height:90px"></textarea>
+    <div style="display:flex;gap:6px;margin-top:6px;align-items:center">
+      <button id="popSave" class="holebtn" style="flex:1">保存纠正</button>
+      <span class="pnote" id="popStat" style="margin:0"></span>
     </div>
   </div>
   </div><!-- /libDetail -->

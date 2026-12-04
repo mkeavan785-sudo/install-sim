@@ -19,7 +19,7 @@ import { CODE_NAME } from "./core.js";
 const $ = (s) => document.querySelector(s);
 
 /** 物料目录（与 materials.js CATALOG 同序 = 施工上架顺序） */
-const LIB_CODES = [
+export const LIB_CODES = [
   "ZP5010", "ZP1110", "ZP3181", "ZB4015", "ZB4016", "ZP6106",
   "HB2002", "HB2002_UP", "HB2002_LAST", "HB2002_H", "LB8020",
   "ANCHOR_M16", "HP1002",
