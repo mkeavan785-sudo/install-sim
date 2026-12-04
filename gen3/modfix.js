@@ -108,6 +108,7 @@ export function buildEntries() {
   const ls = localStorage;
   const entries = [];
   const regions = {};        // code → region 修正
+  const xforms = {};         // code → 文字调节累计变换（变换记录）
   const feedbacks = {};      // code → 反馈数组
   const understands = {};    // code → 理解编辑
   const templates = {};      // code → 视图解读编辑
@@ -116,8 +117,23 @@ export function buildEntries() {
     if (!k.startsWith("gen3_")) continue;
     const v = ls.getItem(k);
     if (k.startsWith("gen3_study_region_")) {
-      /* gen3_study_region_<code>_<rid> = 拆解块纠正 */
       const rest = k.slice("gen3_study_region_".length);
+      /* ★ gen3_study_region_xform_<code>_<rid> = 文字调节累计变换
+         （2026-12-04 bug 修复：旧解析把 xform 键误判为拆解块纠正，
+          code 变成 "xform_LB8020" 生成垃圾条目——现单独解析为「变换记录」） */
+      if (rest.startsWith("xform_")) {
+        const code = rest.slice("xform_".length).replace(/_[A-Z]+$/, "");
+        const rid = rest.slice("xform_".length + code.length + 1);
+        try {
+          const o = JSON.parse(v) || {};
+          const txt = ["dx", "dy", "dz"].map((a) => o[a] ? a + "=" + o[a] + "mm" : null)
+            .concat(["rx", "ry", "rz"].map((a) => o[a] ? a + "=" + o[a] + "°" : null))
+            .filter(Boolean).join(" ") || "（零变换）";
+          (xforms[code] = xforms[code] || []).push({ region: rid, text: txt, ts: o.ts || "" });
+        } catch {}
+        continue;
+      }
+      /* gen3_study_region_<code>_<rid> = 拆解块纠正 */
       const code = rest.replace(/_[A-Z]+$/, "");
       const rid = rest.slice(code.length + 1);
       let text = v, ts = "";
@@ -136,12 +152,14 @@ export function buildEntries() {
   let fixes = {};
   try { fixes = JSON.parse(ls.getItem("gen3_diy_fixes_v1")) || {}; } catch {}
   /* 汇成条目（按码归组） */
-  const codes = new Set([...Object.keys(regions), ...Object.keys(feedbacks),
+  const codes = new Set([...Object.keys(regions), ...Object.keys(xforms), ...Object.keys(feedbacks),
     ...Object.keys(understands), ...Object.keys(templates), ...Object.keys(fixes)]);
   for (const code of codes) {
     const item = { code, entries: [] };
     for (const r of regions[code] || [])
       item.entries.push({ kind: "拆解块纠正", region: r.region, text: r.text, ts: r.ts });
+    for (const x of xforms[code] || [])
+      item.entries.push({ kind: "变换记录", region: x.region, text: x.text, ts: x.ts });
     for (const f of feedbacks[code] || [])
       item.entries.push({ kind: "反馈栏", text: f.text, ts: f.ts });
     if (understands[code]) item.entries.push({ kind: "理解编辑", text: understands[code] });
