@@ -24,6 +24,7 @@ import { buildUnderstanding, drawingOf } from "./modules.js";
 import { createStudy } from "./study.js";
 import { createLibrary, LIB_CODES } from "./lib.js";
 import { createFloatingPanel } from "./panels.js";
+import { pickFolder, boundFolderName, exportPack } from "./modfix.js";
 
 const $ = (s) => document.querySelector(s);
 const D2R = Math.PI / 180;
@@ -334,25 +335,56 @@ export function createDiy(core) {
     const d = defs.regions.find(x => x.id === rid);
     if (!d) return;
     const key = `gen3_study_region_${partCode}_${rid}`;
-    const saved = localStorage.getItem(key);
+    /* ★ 2026-12-04 存储带时间戳（JSON {text,ts}）——意见导出条目可精确定位时间；兼容旧纯文本 */
+    let saved = localStorage.getItem(key), savedTs = "";
+    if (saved) { try { const o = JSON.parse(saved); saved = o.text; savedTs = o.ts || ""; } catch {} }
     $("#popName").textContent = `${rid} · ${d.name}`;
     $("#popAi").textContent = d.note;
     $("#popPrev").style.display = saved ? "block" : "none";
-    $("#popPrev").textContent = saved ? "你上次的纠正：" + saved : "";
+    $("#popPrev").textContent = (savedTs ? `（${savedTs}）` : "") + "你上次的纠正：" + (saved || "");
     const ta = $("#popEdit");
     ta.value = saved || "";
     ta.placeholder = `在这里纠正/补充你对「${d.name}」的理解，保存后我来吸收……`;
     $("#popSave").onclick = () => {
-      localStorage.setItem(key, ta.value);
-      $("#popStat").textContent = "✓ 已保存（" + new Date().toLocaleTimeString() + "）——已计入 AI 吸收包";
+      localStorage.setItem(key, JSON.stringify({ text: ta.value, ts: new Date().toLocaleString() }));
+      $("#popStat").textContent = "✓ 已保存（已计入修改意见导出）";
       $("#popPrev").style.display = ta.value ? "block" : "none";
-      $("#popPrev").textContent = ta.value ? "你上次的纠正：" + ta.value : "";
+      $("#popPrev").textContent = "你上次的纠正：" + ta.value;
     };
     $("#stuRegionNote").textContent = d.id + " · " + d.name + " —— " + d.note;
     $("#stuPop").classList.add("open");
   }
   function hidePop() { $("#stuPop").classList.remove("open"); }
   $("#popClose").addEventListener("click", hidePop);
+
+  /* ---- 模型修改意见通道（★ 2026-12-04）：绑定文件夹 + 一键精确落盘 ---- */
+  async function refreshModfixStat() {
+    const name = await boundFolderName();
+    $("#modfixStat").textContent = name
+      ? `✓ 已绑定意见文件夹「${name}」——导出将直接写入`
+      : "（未绑定意见文件夹——绑定后导出将直接写入工作目录）";
+  }
+  $("#modfixBind").addEventListener("click", async () => {
+    try {
+      const name = await pickFolder();
+      await refreshModfixStat();
+      toast(`✓ 已绑定意见文件夹「${name}」——后续导出一键直写`);
+    } catch (err) {
+      if (err && err.name !== "AbortError")
+        toast("绑定失败：" + (err.message || err) + "（仍可用下载模式）");
+    }
+  });
+  $("#modfixExport").addEventListener("click", async () => {
+    try {
+      const r = await exportPack();
+      $("#modfixStat").textContent =
+        `✓ ${new Date().toLocaleTimeString()} 已导出 ${r.n} 个模型的修改意见 → ${r.where}`;
+      toast("修改意见已导出：" + r.where);
+    } catch (err) {
+      toast("导出失败：" + (err.message || err));
+    }
+  });
+  refreshModfixStat();
 
   /* ---- DIY 默认物料库栏（★ 2026-12-04 用户需求：点击物料即放入画面） ----
    *  左侧栏列出全部物料（名称+编号）；点击 = 该物料以临时演示件放入当前 3D 画面，
