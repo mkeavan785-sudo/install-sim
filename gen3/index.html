@@ -387,6 +387,28 @@
 <script type="importmap">
 { "imports": { "three": "../vendor/three.module.js" } }
 </script>
+<!-- ★ 预加载全部模块与关键数据（2026-12-04 提速）：原生 ESM 的 import 是
+     瀑布式发现（逐层解析才发现下一层），高延迟链路上每层串行 1~2s；
+     modulepreload 让 17 个模块 + vendor/three + registry_dec 首屏并行拉取，
+     总耗时从 串行层数×延迟 变成 最大单文件耗时 -->
+<link rel="modulepreload" href="../vendor/three.module.js">
+<link rel="modulepreload" href="./main.js">
+<link rel="modulepreload" href="./core.js">
+<link rel="modulepreload" href="./spec.js">
+<link rel="modulepreload" href="./rules.js">
+<link rel="modulepreload" href="./parts.js">
+<link rel="modulepreload" href="./textures.js">
+<link rel="modulepreload" href="./fastener_family.js">
+<link rel="modulepreload" href="./ui.js">
+<link rel="modulepreload" href="./panels.js">
+<link rel="modulepreload" href="./undo.js">
+<link rel="modulepreload" href="./diy.js">
+<link rel="modulepreload" href="./modules.js">
+<link rel="modulepreload" href="./study.js">
+<link rel="modulepreload" href="./lib.js">
+<link rel="modulepreload" href="./modfix.js">
+<link rel="modulepreload" href="./materials.js">
+<link rel="preload" href="./registry_dec.json" as="fetch" crossorigin>
 <script type="module" src="./main.js"></script>
 </body>
 </html>
