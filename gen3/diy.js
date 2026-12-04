@@ -416,8 +416,8 @@ export function createDiy(core) {
   $("#diyBack").addEventListener("click", showLibrary);
   $("#libClose").addEventListener("click", () => $("#diyOverlay").classList.remove("open", "lib-home"));
 
-  /* ------------------------------------------------------------ 右侧展板（组件展板 = 可拖动+可拉大缩小） */
-  createFloatingPanel($("#diyRight"), {});
+  /* ------------------------------------------------------------ 右侧展板（组件展板 = 可拖动 + 整体等比缩放） */
+  createFloatingPanel($("#diyRight"), { scale: true, origin: "top right" });
 
   function buildRightTabs() {
     const R = getRules();

@@ -27,11 +27,13 @@ export function makeDraggable(panel, handle, opts = {}) {
     const z = 60;
     if (parseInt(panel.style.zIndex || "0", 10) < z) panel.style.zIndex = String(z);
   };
-  /** 首次拖动：把 right/bottom 定位换算成 left/top，并冻结当前视觉位置 */
+  /** 首次拖动：把 right/bottom 定位换算成 left/top，并冻结当前视觉位置
+   *  ★ 缩放面板（transform scale, origin top-right）需补偿：视觉 left = 逻辑 left − w×(s−1) */
   const normalize = () => {
     if (panel.dataset.dragNorm) return;
     const r = panel.getBoundingClientRect();
-    panel.style.left = `${r.left}px`;
+    const s = parseFloat(panel.dataset.scale || "1");
+    panel.style.left = `${r.left + panel.offsetWidth * (s - 1)}px`;
     panel.style.top = `${r.top}px`;
     panel.style.right = "auto";
     panel.style.bottom = "auto";
@@ -100,17 +102,35 @@ export function makeDraggable(panel, handle, opts = {}) {
  *   opt.onClose   关闭时回调
  *   opt.onShow    显示时回调
  */
-/** 面板缩放手柄（右下角拖动 = 拉大缩小；2026-12-02 用户需求：所有面板任意拖动/拉大/缩小） */
-function makeResizable(panel) {
+/** 面板缩放手柄（右下角拖动）。两种模式（2026-12-04 用户反馈）：
+ *  · 默认 = 拉长面板（宽高 stretch，老行为）；
+ *  · opts.scale = 整体缩放（transform: scale，面板+内容等比放大缩小——
+ *    组件展板用这种，"不是仅仅拉长面板，而是整个面板和对应的内容放大缩小"） */
+function makeResizable(panel, opts = {}) {
   if (panel.querySelector(".prs")) return;                 // 已有手柄
   const h = document.createElement("div");
   h.className = "prs";
-  h.title = "拖动缩放面板";
+  h.title = opts.scale ? "拖动 = 整个面板及内容等比放大缩小" : "拖动缩放面板";
   panel.appendChild(h);
   h.addEventListener("pointerdown", (e) => {
     e.preventDefault(); e.stopPropagation();
+    const x0 = e.clientX, y0 = e.clientY;
+    if (opts.scale) {
+      const s0 = parseFloat(panel.dataset.scale || "1");
+      const mv = (ev) => {
+        const s = Math.max(0.6, Math.min(2.6,
+          s0 + (ev.clientX - x0) / 450 + (ev.clientY - y0) / 700));
+        panel.dataset.scale = s;
+        panel.style.transformOrigin = opts.origin || "top right";
+        panel.style.transform = `scale(${s})`;
+      };
+      const up = () => { removeEventListener("pointermove", mv); removeEventListener("pointerup", up); };
+      addEventListener("pointermove", mv);
+      addEventListener("pointerup", up);
+      return;
+    }
     const r = panel.getBoundingClientRect();
-    const x0 = e.clientX, y0 = e.clientY, w0 = r.width, h0 = panel.offsetHeight;
+    const w0 = r.width, h0 = panel.offsetHeight;
     const mv = (ev) => {
       const w = Math.max(200, Math.min(760, w0 + ev.clientX - x0));
       const ht = Math.max(120, Math.min(innerHeight - 40, h0 + ev.clientY - y0));
@@ -126,7 +146,7 @@ function makeResizable(panel) {
 }
 
 export function createFloatingPanel(panel, opt = {}) {
-  makeResizable(panel);
+  makeResizable(panel, opt);
   const handle = opt.handle || panel.querySelector(".phead");
   const closeBtn = opt.closeBtn || panel.querySelector(".pclose");
   let shown = panel.classList.contains("open");
