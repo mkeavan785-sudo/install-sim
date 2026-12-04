@@ -49,6 +49,7 @@ async function main() {
   window.__materials = materials;
   /* 📚 识图物料库：第一幕全构件浏览 → 点击进第二幕识图工作台 */
   document.getElementById("btnStudyLib").addEventListener("click", () => diy.showLibrary());
+  document.getElementById("goLib").addEventListener("click", () => diy.showLibrary());   // 左上角固定入口
   wireUndoKeys();          // ★ 全场景 Ctrl+Z 撤销 / Ctrl+Shift+Z 重做
 }
 

@@ -691,6 +691,27 @@ export function createStudy(api) {
   }
 
   /* ---- 视图吸附 ---- */
+  /* ---- 视角平滑飞行（★ 2026-12-04 参考 core.flyTo 全景同款：600ms smoothstep 插值，
+     controls 飞行期间禁用——替代瞬移，用户反馈"视角控制参考全景模式"） ---- */
+  let flyAnim = null;
+  function flyTo(pos, tgt, dur = 600) {
+    flyAnim = {
+      startPos: api.getCam().camera.position.clone(), endPos: pos.clone(),
+      startTgt: api.getCam().controls.target.clone(), endTgt: tgt.clone(),
+      t0: performance.now(), dur,
+    };
+    api.getCam().controls.enabled = false;
+  }
+  function tickFly() {
+    if (!flyAnim) return;
+    const { camera, controls } = api.getCam();
+    const t = Math.min(1, (performance.now() - flyAnim.t0) / flyAnim.dur);
+    const e = t * t * (3 - 2 * t);
+    camera.position.lerpVectors(flyAnim.startPos, flyAnim.endPos, e);
+    controls.target.lerpVectors(flyAnim.startTgt, flyAnim.endTgt, e);
+    if (t >= 1) { flyAnim = null; controls.enabled = true; }
+  }
+
   function snapView(v) {
     const part = api.getPart();
     const { camera, controls } = api.getCam();
@@ -699,9 +720,7 @@ export function createStudy(api) {
     /* 视距按包围盒对角线 ×0.8（1.5× 会把 2m 梁推得太远，画面只剩细条） */
     const d = Math.max(bb.getSize(new THREE.Vector3()).length() * 0.8, 500);
     const dir = new THREE.Vector3(...v.dir).normalize().multiplyScalar(d);
-    camera.position.copy(c).add(dir);
-    controls.target.copy(c);
-    controls.update();
+    flyTo(c.clone().add(dir), c, 600);          // ★ 平滑飞行（全景同款）
     curView = v;
     /* 同步图纸与说明 */
     const img = $("#stuImg");
@@ -711,6 +730,79 @@ export function createStudy(api) {
     $("#stuViewDesc").textContent = v.label + "：" + v.desc;
     document.querySelectorAll("#stuViews button").forEach((b) =>
       b.classList.toggle("on", b.dataset.view === v.id));
+  }
+
+  /* ---- 拆解块文字调节（★ 用户需求：XYZ 轴 + 顺/逆时针旋转 + 理解描述与轴贴合） ----
+   *  弹窗数值输入 → bake 进该块几何（首改时克隆脱离缓存），并记录进修改意见导出。 */
+  const D2R = Math.PI / 180;
+  function applyXform(rid, t) {
+    const code = api.getCode();
+    if (!regionMeshes.length) regionMeshes = mountMeshes();
+    const rec = regionMeshes.find(m => m.id === rid);
+    if (!rec) return;
+    const mesh = rec.mesh;
+    if (!mesh.userData.cloned) {                // 首改克隆，保护共享缓存几何
+      mesh.geometry = mesh.geometry.clone();
+      mesh.userData.cloned = true;
+    }
+    const g = mesh.geometry;
+    g.computeBoundingBox();
+    const c = g.boundingBox.getCenter(new THREE.Vector3());
+    g.translate(-c.x, -c.y, -c.z);
+    if (t.rx) g.rotateX(t.rx * D2R);
+    if (t.ry) g.rotateY(t.ry * D2R);
+    if (t.rz) g.rotateZ(t.rz * D2R);
+    g.translate(c.x + (t.dx || 0), c.y + (t.dy || 0), c.z + (t.dz || 0));
+    g.computeVertexNormals();
+    g.computeBoundingBox();
+    /* 记录累计变换 → 修改意见导出（kind: 变换记录） */
+    const k = `gen3_study_region_xform_${code}_${rid}`;
+    const prev = (() => { try { return JSON.parse(localStorage.getItem(k)) || {}; } catch { return {}; } })();
+    const cur = {
+      dx: (prev.dx || 0) + (t.dx || 0), dy: (prev.dy || 0) + (t.dy || 0),
+      dz: (prev.dz || 0) + (t.dz || 0), rx: (prev.rx || 0) + (t.rx || 0),
+      ry: (prev.ry || 0) + (t.ry || 0), rz: (prev.rz || 0) + (t.rz || 0),
+      ts: new Date().toLocaleString(),
+    };
+    localStorage.setItem(k, JSON.stringify(cur));
+    /* 弹窗文字与轴贴合：给出可读的调节摘要 */
+    const parts = [];
+    if (t.dx) parts.push(`沿 X ${t.dx > 0 ? "+" : ""}${t.dx}mm`);
+    if (t.dy) parts.push(`沿 Y ${t.dy > 0 ? "+" : ""}${t.dy}mm`);
+    if (t.dz) parts.push(`沿 Z ${t.dz > 0 ? "+" : ""}${t.dz}mm`);
+    if (t.rx) parts.push(`绕 X 轴 ${t.rx > 0 ? "逆" : "顺"}时针 ${Math.abs(t.rx)}°`);
+    if (t.ry) parts.push(`绕 Y 轴 ${t.ry > 0 ? "逆" : "顺"}时针 ${Math.abs(t.ry)}°`);
+    if (t.rz) parts.push(`绕 Z 轴 ${t.rz > 0 ? "逆" : "顺"}时针 ${Math.abs(t.rz)}°`);
+    $("#popXf").textContent = "本次调节：" + (parts.join(" · ") || "无") +
+      `（累计 dx${cur.dx} dy${cur.dy} dz${cur.dz} / rx${cur.rx}° ry${cur.ry}° rz${cur.rz}°）`;
+  }
+
+  /* ---- 选中块的 XYZ 轴指示（三色箭头，随选随显） ---- */
+  let axisGroup = null;
+  function showAxes(rid) {
+    hideAxes();
+    const part = api.getPart();
+    if (!part || !rid) return;
+    const rec = (regionMeshes.length ? regionMeshes : mountMeshes()).find(m => m.id === rid);
+    if (!rec) return;
+    rec.mesh.geometry.computeBoundingBox();
+    const c = rec.mesh.geometry.boundingBox.getCenter(new THREE.Vector3());
+    const bb = new THREE.Box3().setFromObject(part);
+    const len = Math.max(bb.getSize(new THREE.Vector3()).length() * 0.18, 120);
+    axisGroup = new THREE.Group();
+    const mk = (dir, color) => {
+      const a = new THREE.ArrowHelper(new THREE.Vector3(...dir).normalize(),
+        new THREE.Vector3(0, 0, 0), len, color, len * 0.18, len * 0.1);
+      return a;
+    };
+    axisGroup.add(mk([1, 0, 0], 0xe85a4f));   // X 红
+    axisGroup.add(mk([0, 1, 0], 0x5fd08a));   // Y 绿
+    axisGroup.add(mk([0, 0, 1], 0x5aa0e8));   // Z 蓝
+    axisGroup.position.copy(c).add(part.position);
+    part.add(axisGroup);
+  }
+  function hideAxes() {
+    if (axisGroup) { api.getPart() && api.getPart().remove(axisGroup); axisGroup = null; }
   }
 
   /* ---- 展板内容（enter/切码后调用） ---- */
@@ -735,12 +827,15 @@ export function createStudy(api) {
     $("#stuRegions").querySelectorAll("button").forEach((b) => {
       b.onclick = () => {
         const d = defs.regions.find((x) => x.id === b.dataset.rid);
-        highlight(activeRegion === d.id ? null : d.id);
+        const id = activeRegion === d.id ? null : d.id;
+        highlight(id);
+        showAxes(id);                       // 选中即显示 XYZ 轴指示（取消选中隐藏）
         $("#stuRegionNote").textContent =
-          (activeRegion === d.id ? "已高亮：" : "") + d.id + " · " + d.name + " —— " + d.note;
+          (id ? "已高亮：" : "") + d.id + " · " + d.name + " —— " + d.note;
+        api.onRegionSelect && api.onRegionSelect(id);   // 面板点选也弹 AI 理解
       };
     });
-    $("#stuRegionNote").textContent = "点击字母按钮高亮对应结构；也可以直接在 3D 里单击任意小块——会弹出这块的 AI 理解弹窗。";
+    $("#stuRegionNote").textContent = "点击字母按钮高亮对应结构（含 XYZ 轴指示与 AI 弹窗）；也可以直接在 3D 里单击任意小块。";
     /* ★ 拆解层常驻挂载（默认彩色分区显示，替代单色实体）——
      *   3D 左键单击小块 = 拾取 + AI 理解弹窗（diy.js 拾取拆解层） */
     if (api.getGeo()) {
@@ -856,8 +951,9 @@ export function createStudy(api) {
     triScene.remove(mesh);
   }
 
-  return { refresh, highlight, dispose: unmount,
-    select: (rid) => highlight(rid),
+  return { refresh, highlight, dispose: unmount, tickFly,
+    select: (rid) => { highlight(rid); showAxes(rid || null); },
+    applyXform,
     getDefs: () => getDefs(api.getCode()),
     drawingOf,
     get activeRegion() { return activeRegion; }, get curView() { return curView; } };

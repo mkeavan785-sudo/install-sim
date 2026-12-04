@@ -106,6 +106,7 @@ export function createDiy(core) {
     if (!active) return;
     requestAnimationFrame(animate);
     controls.update();
+    study.tickFly();          // ★ 识图台视角平滑飞行（全景 flyTo 同款）
     renderer.render(scene, camera);
   }
 
@@ -301,6 +302,7 @@ export function createDiy(core) {
     isCAD: () => !!(regFullData && regFullData[partCode]),
     modifyMode: () => false,
     toast,
+    onRegionSelect: (rid) => rid ? showPop(rid) : hidePop(),   // 面板点选也弹 AI 理解
   });
 
   /* ---- 3D 点选小块 → AI 理解弹窗（★ 本轮核心交互） ----
@@ -351,6 +353,29 @@ export function createDiy(core) {
       $("#popPrev").style.display = ta.value ? "block" : "none";
       $("#popPrev").textContent = "你上次的纠正：" + ta.value;
     };
+    /* ---- 文字调节（★ XYZ 轴 + 顺/逆时针旋转，与 3D 轴指示贴合） ---- */
+    const xf = (rid2, t) => { study.applyXform(rid2, t); };
+    const readT = () => ({
+      dx: parseFloat($("#xfDx").value) || 0, dy: parseFloat($("#xfDy").value) || 0,
+      dz: parseFloat($("#xfDz").value) || 0,
+      rx: parseFloat($("#xfRx").value) || 0, ry: parseFloat($("#xfRy").value) || 0,
+      rz: parseFloat($("#xfRz").value) || 0,
+    });
+    $("#xfApply").onclick = () => { xf(rid, readT()); };
+    $("#popUndoXf").onclick = () => {
+      ["Dx","Dy","Dz","Rx","Ry","Rz"].forEach(a => $("#xf" + a).value = "");
+      toast("输入已清空（变换已生效的需用反向数值抵消）");
+    };
+    /* 快捷顺/逆时针 ±90°：↻=顺时针（从轴正向看为 −90°），↺=逆时针（+90°） */
+    document.querySelectorAll("#stuPop [data-rot]").forEach((b) => {
+      b.onclick = () => {
+        const ax = b.dataset.rot.slice(0, 1).toLowerCase();
+        const t = { dx: 0, dy: 0, dz: 0, rx: 0, ry: 0, rz: 0 };
+        t["r" + ax] = b.dataset.rot.slice(1) === "+" ? 90 : -90;
+        xf(rid, t);
+        $("#popXf").textContent = `已绕 ${ax.toUpperCase()} 轴${t["r"+ax] > 0 ? "逆" : "顺"}时针旋转 90°（累计见下方）`;
+      };
+    });
     $("#stuRegionNote").textContent = d.id + " · " + d.name + " —— " + d.note;
     $("#stuPop").classList.add("open");
   }
@@ -447,6 +472,7 @@ export function createDiy(core) {
   }
   $("#diyBack").addEventListener("click", showLibrary);
   $("#libClose").addEventListener("click", () => $("#diyOverlay").classList.remove("open", "lib-home"));
+  $("#libBackMain").addEventListener("click", () => $("#diyOverlay").classList.remove("open", "lib-home"));
 
   /* ------------------------------------------------------------ 右侧展板（组件展板 = 可拖动 + 整体等比缩放） */
   createFloatingPanel($("#diyRight"), { scale: true, origin: "top right" });
