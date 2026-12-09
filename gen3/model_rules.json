@@ -8923,23 +8923,58 @@
     "top": "上面视角：梁体宽 49；两端挂片板厚方向 4mm（俯视投影）"
    },
    "hook": {
-    "kind": "folded_90deg",
+    "kind": "J_hook_rod",
     "count_per_tab": 3,
-    "fold_depth_mm": 6.6,
-    "hook_kind": "rolled_curl",
-    "roll_axis_slant_deg": 50.0,
-    "roll_outer_r": 6.3,
-    "roll_width": 16.0,
-    "hook_height_mm": 19.2,
-    "hook_width_mm": 22.0,
-    "tip_past_frame_mm": 4.0,
-    "hook_shape": "开孔处板材卷成斜轴滚边钩（两端回板面、同心弧圈距=板厚，图纸 R3.99/R0.74 = 相邻两圈标注）；二代唇板+挂板已废",
+    "section_mm": [
+     3.8,
+     3.8
+    ],
+    "arm_len_mm": 12.0,
+    "curl_outer_r": 10.0,
+    "tip_r": 5.0,
+    "mouth_mm": 0.9,
+    "mouth_tol": 0.1,
+    "drop_mm": 9.3,
+    "protrusion_mm": 20.3,
+    "tooth_dir": "朝内(-Y，朝梁体开口侧)",
+    "teeth_local_z": [
+     24.0,
+     99.0,
+     174.0
+    ],
+    "hole_local_z": [
+     72.0,
+     147.0
+    ],
+    "hole_dia": 11.0,
+    "pilot_hole": {
+     "dia": 10.0,
+     "from_top": 17.0
+    },
+    "centerline_tol": 0.2,
     "world_y": [
      678.98,
      753.94,
      828.94
     ],
-    "engages": "立柱前面板水滴槽（三角孔），让位 0.74"
+    "engages": "立柱步距槽（配合面方向按 v5 实物定稿：齿朝内）"
+   },
+   "tab_lp0101": {
+    "type": "L_angle",
+    "section": [
+     45.0,
+     65.0
+    ],
+    "thickness": 3.25,
+    "length": 205.0,
+    "corner_outer_r": 4.0,
+    "leg_b": "45宽 ⊥X 贴柱背板（光板，无特征）",
+    "leg_a": "65长 ⊥Y 贴柱腿外侧 ←★齿/孔所在腿（v4 用户指正换腿）",
+    "teeth_dir": "-Y 朝内（朝梁体开口侧，v5 定稿）",
+    "material": "Q235B",
+    "finish": "毛坯",
+    "logo": "WAP 字深0.2（孔1下方）——照片误读为第3孔的元凶",
+    "left_right_pair": "★左右对称件（本图为左件）"
    },
    "engagement_chain": [
     "梁端螺纹挂齿（V 视图 3 个细长带螺纹件，梁体伸出）",
