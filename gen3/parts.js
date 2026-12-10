@@ -510,7 +510,7 @@ export function buildBeamBodyV7() {
  *  结构=外环 49×80 t1.5 + 内环 hole → 薄壁闭合管；钩=上/下缘内侧纵条（全长延伸）。
  *  坐标同 V7：X=梁长 / Y=片深 / Z=高，原点=梁体中心。 */
 export function buildBeamBodyV8() {
-  const L = 1995.5, t = 1.5, W = 49, H = 80;
+  const L = 2036.8, t = 1.5, W = 49, H = 80;   // ★12-10 四点指正：梁端抵挂片(柱心∓31.6)，双梁间隙63.2
   const hw = W / 2, hh = H / 2;
   const s = new THREE.Shape();                       // 外环（XY: x=片深 y=高）
   s.moveTo(-hw, -hh); s.lineTo(hw, -hh); s.lineTo(hw, hh);
@@ -561,7 +561,7 @@ export function buildTabV7(mirror = false) {
   legA.rotateX(Math.PI / 2);               // (宽,高,厚) → (宽,−厚,高)
   legA.translate(0, 3.25, 0);              // 厚度 → Y 0..3.25（内面 0 ✓）
   const legB = new THREE.BoxGeometry(3.25, 45, 205);   // ⊥X 贴梁端面
-  legB.translate(mirror ? 28.125 : -28.125, -22.5, 0); // Y −45..0、X 腿A−腿B 中心距28.125
+  legB.translate(mirror ? 20 : -20, -22.5, 0); // ★12-10 腿B包柱角：local ∓20 → 世界柱心±50 棱边（gen2 28.4→50 修正）
   const g = mergeGeoms([legA, legB]);
   g.computeVertexNormals();
   return g;

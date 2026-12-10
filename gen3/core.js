@@ -258,7 +258,7 @@ export function createCore(container) {
     if (code === "LB8020" || code === "TAB" || code === "TAB_L" || code === "LP0100") {
       const k7 = "v7:" + code;
       if (!geoCache.has(k7)) geoCache.set(k7,
-        code === "LB8020" ? buildBeamBodyV7()
+        code === "LB8020" ? buildBeamBodyV8()
         : code === "LP0100" ? buildLP0100() : buildTabV7(code === "TAB_L"));
       geo = geoCache.get(k7);
       const mk7 = "mats7:" + code;
@@ -526,23 +526,27 @@ export function createCore(container) {
        *   腿B ⊥X 贴梁端面（局部 X ∓28.125），back 梁 rz=180 翻 X/Y ⇒ 左右件互换：
        *   front 右端=TAB(腿B −X)/左端=TAB_L，back 反之。 */
       const backRz = b.side === "back" ? 180 : 0;
-      const tabSgn = b.side === "front" ? 1 : -1;      // 腿A 内面方向（mouth 反侧）
-      /* ★ 2026-12-10 安装图重审修正：挂片孔世界 Y=727/802（安装图 CAD 块圆心实测，
-       *   孔距 75 ✓）⇒ 挂片中心 = 梁中心 −2.5（上孔 z_top+42≡52 mod75 与柱面板孔
-       *   相位吻合 ✓、下孔 z_top−33 ✓）；挂片/齿/LP0100 摆 z 以 tabZ 为基准。 */
+      const sY = b.side === "front" ? 1 : -1;          // 排外方向（F柱面板朝 +y）
+      /* 【★★ 2026-12-10 用户四点指正修复】梁端装配按 gen2 真值+模块2 定案重摆：
+       *   挂片 L 贴合柱【背板(前面板外面)+侧面(腿B包柱角棱边)】（用户原话）；
+       *   挂片中心 = 柱心 ± 30（对准面板双排孔列 hole_col=60），put y = colY+sY·3.25
+       *   （腿A 贴背板外面、rz=backRz 自动内外镜像）；腿B 包柱角（local ∓20）；
+       *   钩齿 ×3 从挂片外面向排内凸出，嵌入面板水滴槽（slot tip 相位 78+40=78，
+       *   齿 z=柱心列 679/754/829 ✓ 安装图 727/802 孔同列系）；齿 x=柱心±30；
+       *   梁体 V8 长 2036.8 = 柱心距 2100 − 2×31.6，梁端抵挂片、双梁间隙 63.2 ✓。 */
       const tabZ = b.z_top - 2.5;
+      const colL = b.x, colR = b.x + bayW;             // 两端柱心
       put("LB8020", "beam", cx, b.y, b.z_top, 0, 0, backRz);
-      put(b.side === "front" ? "TAB" : "TAB_L", "beam",
-          cx + 1027.5, b.y + tabSgn * 24.5, tabZ, 0, 0, backRz);
+      /* 端别 → 挂片镜像：右端(B:TAB/F:TAB_L)、左端(B:TAB_L/F:TAB)——腿B 包角朝柱 */
       put(b.side === "front" ? "TAB_L" : "TAB", "beam",
-          cx - 1027.5, b.y + tabSgn * 24.5, tabZ, 0, 0, backRz);
-      /* LP0100 锁定板 ×2/梁（★100 距总成端→X=±960；竖边贴柱面板外侧、
-       *   横边伸 mouth；孔 z=梁底+45 → put z=梁底+43+2=梁中心+5）；back 翻转镜像。 */
-      put("LP0100", "beam", cx + 960, b.y - tabSgn * 24.5, b.z_top + 3, 0, 0, backRz);
-      put("LP0100", "beam", cx - 960, b.y - tabSgn * 24.5, b.z_top + 3, 0, 0, backRz);
+          colR - 30, b.y + sY * 3.25, tabZ, 0, 0, backRz);
+      put(b.side === "front" ? "TAB" : "TAB_L", "beam",
+          colL + 30, b.y + sY * 3.25, tabZ, 0, 0, backRz);
+      /* LP0100 锁定板 ×2/梁：竖边贴柱背板外面（colY+sY·52）、对准孔列（柱心） */
+      put("LP0100", "beam", colR, b.y, b.z_top + 3, 0, 0, backRz);   // 竖边贴背板外面
+      put("LP0100", "beam", colL, b.y, b.z_top + 3, 0, 0, backRz);
       const LB = getRules().place.LB8020;        // ★ 螺栓规则来自规律库
       const zk = b.z_top + LB.bolt_z_off;        // 最顶孔（只装这颗，R-19 第12项）
-      const sY = b.side === "front" ? 1 : -1;    // 片深外侧方向（螺栓头侧）
       /* 【★★ 2026-12-09 建模工坊 v5/v6/v7 定稿反哺】钩齿 = 方截面 3.8×3.8 J 钩杆
        *   （水平臂12+外卷R10+尖R5+钩口0.9±0.1+下垂9.3，总凸出 20.3）——
        *   替换旧"斜轴滚卷钩"（详见 parts.buildBeamHook 注释与工坊 tooth 轮廓）。
@@ -553,28 +557,51 @@ export function createCore(container) {
        *   front 梁 mouth −Y → 齿朝 −Y(rz=0)；back 梁 mouth +Y → ry 后齿朝 +Y
        *   用 rz=180（翻 X/Y 保 Z——齿形 Z 不对称，ry=180 会把齿竖向翻反）。 */
       {
-        /* v7 同源：齿局部凸出朝 −Y、根部=原点 → put y = b.y + sY·25.5
-         *   （腿A 内面 24.5 + 嵌入 1mm），凸出 20.3 穿 mouth 挂柱腿；
-         *   back 梁 rz=180 翻 X/Y → 齿根世界 −25.5、凸向 +Y（mouth 侧）✓。
-         *   z：v7 几何原点=梁中心 → 无 registry −9 偏移；dy=齿位（间距75）。 */
+        /* ★12-10 四点指正：齿嵌入面板水滴槽（slot tip 相位 78 → 齿 z 679/754/829 ✓），
+         *   齿 x = 挂片中心 = 柱心±30（双排列 hole_col=60），齿根 y = 挂片外面
+         *   colY+sY·3.25，凸出朝排内（rz=backRz 自动方向）嵌入槽中挂扣。 */
         const hookDy = [-78.5, -3.5, 71.5];
         for (const dy of hookDy) {
-          for (const sx of [-1, 1]) {
-            const rootX = cx + sx * 1027.5;              // 齿芯线 = 腿A 中心（v7）
-            put("BHOOK", "fastener", rootX, b.y + tabSgn * 25.5,
-                tabZ + dy, 0, 0, backRz);
-          }
+          put("BHOOK", "fastener", colR - 30, b.y + sY * 3.25, tabZ + dy, 0, 0, backRz);
+          put("BHOOK", "fastener", colL + 30, b.y + sY * 3.25, tabZ + dy, 0, 0, backRz);
         }
       }
+      /* ★12-10 穿模修复：螺栓轴 Y 穿【挂片腿A(柱心±30, 厚3.25) + 面板(2)】，
+       *   栓体中心 y = colY+sY·17.75（栓长29 → 跨面板内外），螺母在内侧面板孔位。 */
       for (const px of [b.x + 30, b.x + bayW - 30]) {
-        for (const bx of [px - LB.bolt_x_pair, px + LB.bolt_x_pair]) {  // 背靠背夹腿
-          put("BOLT", "fastener", bx, b.y + sY * LB.bolt_y_out, zk, -90 * sY, 0, 0);
-          put("WASHER", "fastener", bx, b.y + sY * (LB.bolt_y_out - 3), zk, -90 * sY, 0, 0);
-          put("NUT", "fastener", bx, b.y + sY * (LB.bolt_y_out - 28), zk, -90 * sY, 0, 0);
+        for (const bx of [px - LB.bolt_x_pair, px + LB.bolt_x_pair]) {  // 双排孔两列
+          put("BOLT", "fastener", bx, b.y + sY * 8.5, zk, -90 * sY, 0, 0);   // 栓跨面板内外
+          put("WASHER", "fastener", bx, b.y + sY * 5.5, zk, -90 * sY, 0, 0);
+          put("NUT", "fastener", bx, b.y - sY * 6, zk, -90 * sY, 0, 0);      // 螺母贴面板内面
         }
       }
     }
 
+    /* 【★ 场景级数字验收器（12-10 用户"算法有问题"的算法升级）】?audit=1 时输出
+     *   关键装配对位的实测数字：梁端 vs 挂片、双梁间隙、齿列 vs 柱面板孔列、
+     *   柱顶件 vs 柱顶——验收不靠目测，靠场景里的数字。 */
+    if (typeof location !== "undefined" && location.search.indexOf("audit") >= 0) {
+      const pick = (c, n) => (instances.get(c) ? instances.get(c).list.slice(0, n) : []);
+      const beam0 = pick("LB8020", 2), tab = pick("TAB", 2), tabL = pick("TAB_L", 2);
+      const hook = pick("BHOOK", 6), top = pick("ZP6106", 2), bolt = pick("BOLT", 4);
+      const audit = {
+        bayW: bayW,
+        梁: beam0.map(o => [o.x, o.y, o.z]),
+        梁长: 2036.8,
+        挂片TAB: tab.map(o => [o.x, o.y, o.z]),
+        挂片TAB_L: tabL.map(o => [o.x, o.y, o.z]),
+        齿: hook.map(o => [o.x, o.y, o.z]),
+        螺栓: bolt.map(o => [o.x, o.y, o.z]),
+        柱顶件: top.map(o => [o.x, o.y, o.z, o.rz]),
+        柱x: wh.columns.slice(0, 3).map(c => c.x),
+        期待: {
+          挂片x: "柱心±30", 梁: "柱心距2100内长2036.8→端距柱心31.6",
+          双梁间隙: 63.2, 齿x: "柱心±30", 齿z相位: 4, 螺栓x: "柱心±30∓4",
+          柱顶件: "dz-231后顶板21494..21500贴柱顶21425"
+        }
+      };
+      window.__AUDIT__ = audit; console.log("AUDIT:" + JSON.stringify(audit));
+    }
     onProgress(80, "生成参数化几何…");
     const dummy = new THREE.Object3D();
     const euler = new THREE.Euler();
