@@ -28,7 +28,7 @@ import {
   buildBolt, buildWasher, buildNut, buildSimpleBox,
   buildHexBolt, buildFlangeNut, buildPlainWasher, buildSpringWasher,
   buildHexNut1, buildAnchorChem, buildBraceWasher, buildBeamHook,
-  buildBeamBodyV7, buildBeamBodyV8, buildTabV7, buildLP0100,
+  buildBeamBodyV7, buildBeamBodyV8, buildTabV7, buildLP0100, buildShelf,
 } from "./parts.js";
 import {
   columnFaceTexture, columnLegTexture, bracketFaceTexture, beamTeethTexture,
@@ -275,6 +275,17 @@ export function createCore(container) {
       mats = matsCache.get(mk7);
       return { geo, mats };
     }
+    if (code === "SHELF") {
+      /* 层板（★12-10 行业审视补建）：geoKey = "shelf"+W+"x"+D */
+      const dms = String(L).slice(5).split("x");
+      const k7 = "shelf:" + L;
+      if (!geoCache.has(k7)) geoCache.set(k7, buildShelf(+dms[0], +dms[1]));
+      geo = geoCache.get(k7);
+      const mk7 = "mats:SHELF";
+      if (!matsCache.has(mk7)) matsCache.set(mk7, mat(DIMS.color.SHELF));
+      mats = matsCache.get(mk7);
+      return { geo, mats };
+    }
     const rg = regGeo(code, false);
     if (rg) {
       /* CAD 实体网格（整库减面版）：横梁(含挂片跨骑)/斜撑/底脚/对接套/顶件/垫板 */
@@ -504,6 +515,18 @@ export function createCore(container) {
     }
 
     onProgress(60, "解析横梁与挂片…");
+    /* 【★ 12-10 行业审视补建】层板：前后柱 y 按 frame 配对 → 层板中心/净深 */
+    const byFrame = {};
+    for (const c of wh.columns)
+      (byFrame[c.frame] = byFrame[c.frame] || []).push(c.y);
+    const framePair = {};
+    for (const fk in byFrame) {
+      const yy = byFrame[fk];
+      if (yy.length >= 2) {
+        const span = Math.abs(yy[0] - yy[1]);
+        framePair[yy[0]] = framePair[yy[1]] = { mid: (yy[0] + yy[1]) / 2, span };
+      }
+    }
     for (const b of wh.beams) {
       const cx = b.x + bayW / 2;                 // warehouse 梁 x = 榀片 x
       /* ★ 单面 C 开口必须抱向立柱面板：
@@ -545,6 +568,12 @@ export function createCore(container) {
       /* LP0100 锁定板 ×2/梁：竖边贴柱背板外面（colY+sY·52）、对准孔列（柱心） */
       put("LP0100", "beam", colR, b.y, b.z_top + 3, 0, 0, backRz);   // 竖边贴背板外面
       put("LP0100", "beam", colL, b.y, b.z_top + 3, 0, 0, backRz);
+      if (b.side === "front" && framePair[b.y]) {
+        const fp = framePair[b.y];
+        const sw = bayW - 108, sd = fp.span - 55;   // 避柱 54/侧；避梁 49+6
+        put("SHELF", "beam", cx, fp.mid, b.z_top + 40.6, 0, 0, 0,
+            "shelf" + sw + "x" + sd);
+      }
       const LB = getRules().place.LB8020;        // ★ 螺栓规则来自规律库
       const zk = b.z_top + LB.bolt_z_off;        // 最顶孔（只装这颗，R-19 第12项）
       /* 【★★ 2026-12-09 建模工坊 v5/v6/v7 定稿反哺】钩齿 = 方截面 3.8×3.8 J 钩杆
@@ -583,6 +612,7 @@ export function createCore(container) {
     if (typeof location !== "undefined" && location.search.indexOf("audit") >= 0) {
       const pick = (c, n) => (instances.get(c) ? instances.get(c).list.slice(0, n) : []);
       const beam0 = pick("LB8020", 2), tab = pick("TAB", 2), tabL = pick("TAB_L", 2);
+        const shelfN = instances.get("SHELF") ? instances.get("SHELF").list.length : 0;
       const hook = pick("BHOOK", 6), top = pick("ZP6106", 2), bolt = pick("BOLT", 4);
       const audit = {
         bayW: bayW,
@@ -594,6 +624,7 @@ export function createCore(container) {
         螺栓: bolt.map(o => [o.x, o.y, o.z]),
         柱顶件: top.map(o => [o.x, o.y, o.z, o.rz]),
         柱x: wh.columns.slice(0, 3).map(c => c.x),
+        层板数: shelfN + "（期待 " + wh.beams.length / 2 + "）",
         期待: {
           挂片x: "柱心±30", 梁: "柱心距2100内长2036.8→端距柱心31.6",
           双梁间隙: 63.2, 齿x: "柱心±30", 齿z相位: 4, 螺栓x: "柱心±30∓4",
@@ -608,7 +639,8 @@ export function createCore(container) {
     let triTotal = 0, nInst = 0;
     for (const [code, { layer, list }] of instances) {
       /* 柱段长度取自 geoKey（"col"+L）；其余码几何固定 */
-      const L = list[0].geoKey ? +list[0].geoKey.slice(3) : 0;
+      const gk0 = list[0].geoKey || "";
+      const L = gk0.startsWith("col") ? +gk0.slice(3) : gk0;
       const { geo, mats } = buildCodeGeo(code, L);
 
       const im = new THREE.InstancedMesh(geo, mats, list.length);

@@ -534,6 +534,19 @@ export function buildBeamBodyV8() {
     }
   }
   const g = mergeGeoms([tube, ...hooks]);
+  /* 八字收口（★12-10 行业审视补建）：两端 21mm 断面渐缩 24%——LB8007 图端部
+   *   折弯插入导向；对合并体全部顶点按 |X| 距端距离渐缩（梁体+内钩同步收） */
+  const posA = g.attributes.position;
+  const e0 = L / 2 - 21;
+  for (let vi = 0; vi < posA.count; vi++) {
+    const ax = Math.abs(posA.getX(vi));
+    if (ax > e0) {
+      const k = 1 - 0.24 * Math.min(1, (ax - e0) / 21);
+      posA.setY(vi, posA.getY(vi) * k);
+      posA.setZ(vi, posA.getZ(vi) * k);
+    }
+  }
+  posA.needsUpdate = true;
   g.computeVertexNormals();
   return g;
 }
@@ -587,6 +600,22 @@ export function buildLP0100() {
   hole.translate(0, -45, 2);                        // ★45 距折弯内面
   tagMaterial(hole, 1);                             // 孔 = 暗色示意（materials[1]）
   const g = mergeGeoms([legV, legH, hole]);
+  g.computeVertexNormals();
+  return g;
+}
+
+/** 层板（★ 2026-12-10 行业审视补建）：中型横梁式货架每层铺镀锌钢板层板，
+ *  搁置在前后两根横梁上缘（z_top+40），沿排向跨内净宽、沿片深前后梁内距；
+ *  长边（前后缘）下折边 12mm 加强（真实层板折边件，折角圆角未建=近似）。
+ *  局部原点 = 板厚中面中心。 */
+export function buildShelf(len, depth) {
+  const t = 1.2, lip = 12;
+  const plate = new THREE.BoxGeometry(len, depth, t);
+  const lipF = new THREE.BoxGeometry(len, t, lip);
+  lipF.translate(0, depth / 2 - t / 2, -t / 2 - lip / 2 + t / 2);   // 前缘下折
+  const lipB = new THREE.BoxGeometry(len, t, lip);
+  lipB.translate(0, -depth / 2 + t / 2, -t / 2 - lip / 2 + t / 2);  // 后缘下折
+  const g = mergeGeoms([plate, lipF, lipB]);
   g.computeVertexNormals();
   return g;
 }
