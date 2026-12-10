@@ -28,7 +28,7 @@ import {
   buildBolt, buildWasher, buildNut, buildSimpleBox,
   buildHexBolt, buildFlangeNut, buildPlainWasher, buildSpringWasher,
   buildHexNut1, buildAnchorChem, buildBraceWasher, buildBeamHook,
-  buildBeamBodyV7, buildTabV7, buildLP0100,
+  buildBeamBodyV7, buildBeamBodyV8, buildTabV7, buildLP0100,
 } from "./parts.js";
 import {
   columnFaceTexture, columnLegTexture, bracketFaceTexture, beamTeethTexture,
@@ -528,9 +528,9 @@ export function createCore(container) {
       const backRz = b.side === "back" ? 180 : 0;
       const tabSgn = b.side === "front" ? 1 : -1;      // 腿A 内面方向（mouth 反侧）
       /* ★ 2026-12-10 安装图重审修正：挂片孔世界 Y=727/802（安装图 CAD 块圆心实测，
-       *   孔距 75 ✓）⇒ 挂片中心 = 梁中心 −4.5（挂片下端低于梁底 62.5——渲染图端板
-       *   大幅下伸吻合）；挂片/齿/LP0100 摆 z 一律以 tabZ 为基准。 */
-      const tabZ = b.z_top - 4.5;
+       *   孔距 75 ✓）⇒ 挂片中心 = 梁中心 −2.5（上孔 z_top+42≡52 mod75 与柱面板孔
+       *   相位吻合 ✓、下孔 z_top−33 ✓）；挂片/齿/LP0100 摆 z 以 tabZ 为基准。 */
+      const tabZ = b.z_top - 2.5;
       put("LB8020", "beam", cx, b.y, b.z_top, 0, 0, backRz);
       put(b.side === "front" ? "TAB" : "TAB_L", "beam",
           cx + 1027.5, b.y + tabSgn * 24.5, tabZ, 0, 0, backRz);

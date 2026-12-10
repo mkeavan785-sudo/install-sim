@@ -503,6 +503,41 @@ export function buildBeamBodyV7() {
   return g;
 }
 
+/** 梁体 V8：闭合抱合梁（★ 2026-12-10 用户指正"梁体应闭合非 C 型"+LB8007 零件图
+ *  432DPI 破译：★49±1×★80±1、t 薄板、★展开 312、上缘内钩 12/17 区+下缘对称——
+ *  单料折弯闭合框，上下缘内钩=与挂片缺口咬合的机构（gen2"抱腿钩爪"同源））。
+ *  近似项：侧壁凹槽未建（左壁 18×3 让位槽/右壁浅凹）、钩形取直角近似、挂账精修。
+ *  结构=外环 49×80 t1.5 + 内环 hole → 薄壁闭合管；钩=上/下缘内侧纵条（全长延伸）。
+ *  坐标同 V7：X=梁长 / Y=片深 / Z=高，原点=梁体中心。 */
+export function buildBeamBodyV8() {
+  const L = 1995.5, t = 1.5, W = 49, H = 80;
+  const hw = W / 2, hh = H / 2;
+  const s = new THREE.Shape();                       // 外环（XY: x=片深 y=高）
+  s.moveTo(-hw, -hh); s.lineTo(hw, -hh); s.lineTo(hw, hh);
+  s.lineTo(-hw, hh); s.closePath();
+  const hole = new THREE.Path();                     // 内环（内缩 t）
+  hole.moveTo(-hw + t, -hh + t); hole.lineTo(hw - t, -hh + t);
+  hole.lineTo(hw - t, hh - t); hole.lineTo(-hw + t, hh - t);
+  hole.closePath();
+  s.holes.push(hole);
+  const tube = new THREE.ExtrudeGeometry(s, { depth: L, bevelEnabled: false });
+  tube.translate(0, 0, -L / 2);
+  tube.rotateY(Math.PI / 2); tube.rotateX(Math.PI / 2);   // → (X长, Y片深, Z高)
+  /* 上/下缘内钩条 ×4：贴缘内壁、沿全长（截面 X12×Z12，X=±(11..23) 中间留
+   *  挂片咬合空档、Z=缘内壁向下/上 12）——LB8007 图 12/17 与 20/25 区近似 */
+  const hooks = [];
+  for (const sz of [[11, 23, hh - t - 12, hh - t], [11, 23, -hh + t, -hh + t + 12]]) {
+    for (const sx of [[sz[0], sz[1]], [-sz[1], -sz[0]]]) {
+      const hk = new THREE.BoxGeometry(sx[1] - sx[0], L, sz[3] - sz[2]);
+      hk.translate((sx[0] + sx[1]) / 2, 0, (sz[2] + sz[3]) / 2);
+      hooks.push(hk);
+    }
+  }
+  const g = mergeGeoms([tube, ...hooks]);
+  g.computeVertexNormals();
+  return g;
+}
+
 /** 挂片 LP0101（L 角钢 45×65×3.25×205，v7 定稿）：
  *  局部原点 = 腿A 中心 X / 腿A 内面 Y=0 / 挂片高中心 Z=0；
  *  腿A = 65宽(X)×205高(Z)×3.25厚(Y 0..3.25，内面贴梁腹板/背板外侧 y=±24.5)，
