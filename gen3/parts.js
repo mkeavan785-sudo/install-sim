@@ -477,6 +477,61 @@ export function buildSimpleBox(kind) {
  *  局部系（本几何）：原点 = 齿芯线根部（腿A内侧面），X = 梁轴(厚3.8居中)，
  *    -Y = 凸出方向，Z = 齿竖向（芯线上 +1.9 / 下 -11.2）。
  *  core 按 3 齿位（-78.5/-3.5/+71.5 = 局部 24/99/174-102.5）× 2 端实例化。 */
+/* ============================================================================
+ * LB8020 v7 参数化总成（★ 2026-12-10 建模工坊定稿反哺 gen3 整库）：
+ *   替换 registry 旧网格（gen2 产物——挂片四处差异已报废 + 卷边残迹），
+ *   与 LB8020_v7.sculta 逐点同源（同一份数字），坐标系 = gen3 世界系：
+ *   X=梁长 / Y=片深（背板 +Y、开口 −Y）/ Z=高；原点 = 梁体中心。
+ *   挂片/钩齿摆位见 core.js 梁端段（腿A 内面 y=∓24.5、齿根嵌 1mm）。 */
+
+/** 梁体：C 抱合梁 49×80×1.5×1995.5（±997.75 延至腿B 内面，v6/v7 定案）。
+ *  断面点序同 LB8020_v7.sculta sec（Shape 平面 x=片深 / y=高，挤出沿 Z=L），
+ *  rotateY(90°)+rotateX(90°) 映射 → (X=长, Y=片深, Z=高)，背板 +Y 开口 −Y。 */
+export function buildBeamBodyV7() {
+  const L = 1995.5;                        // ★梁体延至腿B内面（v5 ±978 短 19.75）
+  const s = new THREE.Shape();
+  const P = [[-24.5,40],[24.5,40],[24.5,38.5],[-23,38.5],[-23,-38.5],
+             [24.5,-38.5],[24.5,-40],[-24.5,-40]];   // (片深, 高)——v7 sec 原序
+  s.moveTo(P[0][0], P[0][1]);
+  for (let i = 1; i < P.length; i++) s.lineTo(P[i][0], P[i][1]);
+  s.closePath();
+  const g = new THREE.ExtrudeGeometry(s, { depth: L, bevelEnabled: false });
+  g.translate(0, 0, -L / 2);               // 梁长居中（原点=梁体中心）
+  g.rotateY(Math.PI / 2);                  // (片深,高,长) → (长,高,−片深)
+  g.rotateX(Math.PI / 2);                  // → (长,片深,高)：背板 +Y 开口 −Y ✓
+  g.computeVertexNormals();
+  return g;
+}
+
+/** 挂片 LP0101（L 角钢 45×65×3.25×205，v7 定稿）：
+ *  局部原点 = 腿A 中心 X / 腿A 内面 Y=0 / 挂片高中心 Z=0；
+ *  腿A = 65宽(X)×205高(Z)×3.25厚(Y 0..3.25，内面贴梁腹板/背板外侧 y=±24.5)，
+ *    真穿孔（ExtrudeGeometry holes）：Ø11×2 @ Z=−30.5/44.5（局部72/147−102.5）、
+ *    Ø10 工艺孔 @ Z=85.5（顶下17=188−102.5，v3 精读补收）；
+ *  腿B = 3.25厚(X)×45深(Y −45..0，贴梁端面往 mouth 伸)×205，光板；
+ *  mirror=true = 左端件（腿B 翻到 +X 侧贴梁端面）。
+ *  ★齿不在本几何（BHOOK 独立实例，齿根嵌腿A 内面 1mm——v7 同源）。 */
+export function buildTabV7(mirror = false) {
+  const s = new THREE.Shape();             // 腿A 轮廓：X=宽±32.5、Y=高±102.5(→Z)
+  s.moveTo(-32.5, -102.5);
+  s.lineTo(32.5, -102.5); s.lineTo(32.5, 102.5); s.lineTo(-32.5, 102.5);
+  s.closePath();
+  const hole = (cy, r) => {                // 圆孔（Path 顺时针 = hole 约定）
+    const p = new THREE.Path();
+    p.absarc(0, cy, r, 0, Math.PI * 2, true);
+    return p;
+  };
+  s.holes.push(hole(-30.5, 5.5), hole(44.5, 5.5), hole(85.5, 5.0));
+  const legA = new THREE.ExtrudeGeometry(s, { depth: 3.25, bevelEnabled: false });
+  legA.rotateX(Math.PI / 2);               // (宽,高,厚) → (宽,−厚,高)
+  legA.translate(0, 3.25, 0);              // 厚度 → Y 0..3.25（内面 0 ✓）
+  const legB = new THREE.BoxGeometry(3.25, 45, 205);   // ⊥X 贴梁端面
+  legB.translate(mirror ? 28.125 : -28.125, -22.5, 0); // Y −45..0、X 腿A−腿B 中心距28.125
+  const g = mergeGeoms([legA, legB]);
+  g.computeVertexNormals();
+  return g;
+}
+
 export function buildBeamHook() {
   /* 工坊 tooth 轮廓逐点（u=凸出 0..20.3, v=竖向 -11.2..+1.9）：
      顶边 1.9 → 水平臂端 12 → 外卷 R10 弧段 → 尖 R5 → 下垂 9.3 → 回钩口 0.9 → 根部 */

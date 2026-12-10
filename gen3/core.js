@@ -28,6 +28,7 @@ import {
   buildBolt, buildWasher, buildNut, buildSimpleBox,
   buildHexBolt, buildFlangeNut, buildPlainWasher, buildSpringWasher,
   buildHexNut1, buildAnchorChem, buildBraceWasher, buildBeamHook,
+  buildBeamBodyV7, buildTabV7,
 } from "./parts.js";
 import {
   columnFaceTexture, columnLegTexture, bracketFaceTexture, beamTeethTexture,
@@ -251,6 +252,23 @@ export function createCore(container) {
    * 返回 { geo, mats }；几何/材质均按 code(+L) 缓存。 */
   function buildCodeGeo(code, L) {
     let geo, mats;
+    /* 【★★ 2026-12-10 建模工坊 v7 定稿反哺】LB8020 梁总成走参数化（工坊逐点同源），
+     *   不再用 registry 旧网格（gen2 产物：挂片四处差异报废 + 卷边残迹）。
+     *   TAB/TAB_L = 挂片左右件（buildTabV7），BHOOK 齿仍独立实例。 */
+    if (code === "LB8020" || code === "TAB" || code === "TAB_L") {
+      const k7 = "v7:" + code;
+      if (!geoCache.has(k7)) geoCache.set(k7,
+        code === "LB8020" ? buildBeamBodyV7() : buildTabV7(code === "TAB_L"));
+      geo = geoCache.get(k7);
+      const mk7 = "mats7:" + code;
+      if (!matsCache.has(mk7)) {
+        const m2 = mat(code === "LB8020" ? DIMS.color.LB8020 : DIMS.color.BRACKET);
+        m2.side = THREE.DoubleSide;        // 挂片薄板双面（内腔可见）
+        matsCache.set(mk7, m2);
+      }
+      mats = matsCache.get(mk7);
+      return { geo, mats };
+    }
     const rg = regGeo(code, false);
     if (rg) {
       /* CAD 实体网格（整库减面版）：横梁(含挂片跨骑)/斜撑/底脚/对接套/顶件/垫板 */
@@ -495,10 +513,19 @@ export function createCore(container) {
        *   back 排开口朝另一侧 → rz=180（翻 X/Y，高度不动）。
        *   螺栓（R-19 验收器第 12 项）：**只装最顶孔**（z=梁高中心+42 = 802），
        *   轴沿**片深**（11-30 结论被 12-01 错改、R-19 恢复），4 颗/梁 = 33600 = BOM ✔ */
-      /* 【★ 网格基准修正 2026-12-03】registry LB8020 原点 = 挂片中心（网格实测：
-       *   挂片 z ±102.5 中心 0、梁体 z +9.0）⇒ 摆 z = b.z_top − 9 让梁体中心
-       *   回到 b.z_top（此前直接对 b.z_top = 梁体画高 9mm 的隐藏 bug） */
-      put("LB8020", "beam", cx, b.y, b.z_top - 9, 0, 0, b.side === "back" ? 180 : 0);
+      /* 【★★ 2026-12-10 工坊 v7 参数化反哺】LB8020 = buildBeamBodyV7（C 梁 ±997.75）
+       *   + TAB/TAB_L 挂片（buildTabV7）+ BHOOK 齿，几何原点=梁体中心=挂片中心，
+       *   无 registry 的 −9 偏移；背板 +Y 开口 −Y（front rz=0 / back rz=180 整体翻转）。
+       *   挂片局部原点 = 腿A 中心X / 内面Y0 → put y = b.y ± 24.5（腿A 内面贴梁腹板）；
+       *   腿B ⊥X 贴梁端面（局部 X ∓28.125），back 梁 rz=180 翻 X/Y ⇒ 左右件互换：
+       *   front 右端=TAB(腿B −X)/左端=TAB_L，back 反之。 */
+      const backRz = b.side === "back" ? 180 : 0;
+      const tabSgn = b.side === "front" ? 1 : -1;      // 腿A 内面方向（mouth 反侧）
+      put("LB8020", "beam", cx, b.y, b.z_top, 0, 0, backRz);
+      put(b.side === "front" ? "TAB" : "TAB_L", "beam",
+          cx + 1027.5, b.y + tabSgn * 24.5, b.z_top, 0, 0, backRz);
+      put(b.side === "front" ? "TAB_L" : "TAB", "beam",
+          cx - 1027.5, b.y + tabSgn * 24.5, b.z_top, 0, 0, backRz);
       const LB = getRules().place.LB8020;        // ★ 螺栓规则来自规律库
       const zk = b.z_top + LB.bolt_z_off;        // 最顶孔（只装这颗，R-19 第12项）
       const sY = b.side === "front" ? 1 : -1;    // 片深外侧方向（螺栓头侧）
@@ -512,13 +539,16 @@ export function createCore(container) {
        *   front 梁 mouth −Y → 齿朝 −Y(rz=0)；back 梁 mouth +Y → ry 后齿朝 +Y
        *   用 rz=180（翻 X/Y 保 Z——齿形 Z 不对称，ry=180 会把齿竖向翻反）。 */
       {
+        /* v7 同源：齿局部凸出朝 −Y、根部=原点 → put y = b.y + sY·25.5
+         *   （腿A 内面 24.5 + 嵌入 1mm），凸出 20.3 穿 mouth 挂柱腿；
+         *   back 梁 rz=180 翻 X/Y → 齿根世界 −25.5、凸向 +Y（mouth 侧）✓。
+         *   z：v7 几何原点=梁中心 → 无 registry −9 偏移；dy=齿位（间距75）。 */
         const hookDy = [-78.5, -3.5, 71.5];
-        const sgn = b.side === "front" ? -1 : 1;         // mouth 侧方向
         for (const dy of hookDy) {
           for (const sx of [-1, 1]) {
             const rootX = cx + sx * 1027.5;              // 齿芯线 = 腿A 中心（v7）
-            put("BHOOK", "fastener", rootX, b.y + sgn * 24.5,
-                b.z_top - 9 + dy, 0, 0, sgn > 0 ? 180 : 0);
+            put("BHOOK", "fastener", rootX, b.y + tabSgn * 25.5,
+                b.z_top + dy, 0, 0, backRz);
           }
         }
       }
