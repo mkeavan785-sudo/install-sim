@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<!-- ★ 钩齿审阅页（轻量单梁）：buildBeamHook v5 J钩 + 梁 + 挂片 + 柱腿桩
+     用法：_hook_review.html?view=1..6（每视图一个机位）；错误显示在页面标题与红条 -->
+<html>
+<head><meta charset="utf-8"><title>钩齿审阅</title>
+<style>html,body{margin:0;height:100%;background:#20242b;overflow:hidden}
+#err{position:fixed;top:0;left:0;right:0;background:#c0392b;color:#fff;font:12px monospace;
+     padding:4px 8px;display:none;z-index:9;white-space:pre-wrap}</style></head>
+<body><div id="err"></div>
+<script type="importmap">
+{ "imports": { "three": "../vendor/three.module.js" } }
+</script>
+<script>
+window.onerror = function(m, s, l) {
+  const e = document.getElementById('err');
+  e.style.display = 'block'; e.textContent += 'ERR: ' + m + ' @' + (s||'').split('/').pop() + ':' + l + '\n';
+  document.title = 'JS_ERROR';
+};
+</script>
+<script type="module">
+try {
+let THREE, buildBeamHook;
+try {
+  THREE = await import('../vendor/three.module.js');
+  ({ buildBeamHook } = await import('./parts.js'));
+} catch (e) {
+  document.getElementById('err').style.display = 'block';
+  document.getElementById('err').textContent = 'IMPORT_ERR: ' + e.message;
+  document.title = 'IMPORT_ERR';
+  throw e;
+}
+
+const qs = new URLSearchParams(location.search);
+const view = +(qs.get('view') || 1);
+
+/* ── 场景 ── */
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x20242b);
+scene.add(new THREE.AmbientLight(0xffffff, 0.55));
+const dl = new THREE.DirectionalLight(0xffffff, 1.6);
+dl.position.set(300, -500, 600); scene.add(dl);
+const dl2 = new THREE.DirectionalLight(0x8899bb, 0.8);
+dl2.position.set(-400, 300, -300); scene.add(dl2);
+
+const matBeam = new THREE.MeshStandardMaterial({ color: 0x2f6fb3, metalness: 0.4, roughness: 0.35 });
+const matTab  = new THREE.MeshStandardMaterial({ color: 0x444c55, metalness: 0.5, roughness: 0.4 });
+const matTooth= new THREE.MeshStandardMaterial({ color: 0xd8d8d8, metalness: 0.85, roughness: 0.25 });
+const matCol  = new THREE.MeshStandardMaterial({ color: 0x3c5c3c, metalness: 0.3, roughness: 0.5 });
+
+/* ── 梁 C 断面（49×80×1.5，开口 +Y，梁沿 X 长 1200 局部段）──
+   断面：外矩 y-24.5..24.5 / z-40..40，槽 y-23..24.5 / z-38.5..38.5（腹板在 -y 侧） */
+const sec = [[-24.5,-40],[24.5,-40],[24.5,-38.5],[-23,-38.5],[-23,38.5],[24.5,38.5],[24.5,40],[-24.5,40]];
+const beamShape = new THREE.Shape(sec.map(p => new THREE.Vector2(p[0], p[1])));
+const beam = new THREE.Mesh(new THREE.ExtrudeGeometry(beamShape, { depth: 1200, bevelEnabled: false }), matBeam);
+/* extrude 沿局部Z=梁轴X：先绕Y转90°使挤出向=世界X，断面(x=片深y, y=高z)→(y,z) */
+beam.geometry.rotateY(Math.PI / 2);        /* 挤出向→+X，断面X→-Z? 校正：再转X(90) */
+beam.geometry.rotateX(Math.PI / 2);
+beam.geometry.rotateZ(Math.PI);            /* 开口 +Y */
+beam.position.set(-600, 0, 0);
+scene.add(beam);
+
+/* ── 挂片（右端，v7 位置：腿B x997.75..1001 / 腿A x995..1060，y 24.5..27.75，z ±102.5）── */
+const tabB = new THREE.Mesh(new THREE.BoxGeometry(3.25, 45, 205), matTab);
+tabB.position.set(999.375, 2.0, 0); scene.add(tabB);
+const tabA = new THREE.Mesh(new THREE.BoxGeometry(65, 3.25, 205), matTab);
+tabA.position.set(1027.5, 26.125, 0); scene.add(tabA);
+/* 腿A 上的 2-Ø11 孔示意（黑管） */
+for (const dz of [-30.5, 44.5]) {
+  const h = new THREE.Mesh(new THREE.CylinderGeometry(5.5, 5.5, 5, 24), new THREE.MeshBasicMaterial({ color: 0x111111 }));
+  h.rotation.x = Math.PI / 2; h.position.set(1027.5, 26.125, dz); scene.add(h);
+}
+
+/* ── 立柱腿桩（100×100 段，在 mouth 外侧 -Y 方向，供齿啮合参照）── */
+const col = new THREE.Mesh(new THREE.BoxGeometry(100, 100, 300), matCol);
+col.position.set(1050, -24.5 - 50 - 8, 0);  /* 柱前面距齿根 = 齿长20.3-啮合 */
+scene.add(col);
+
+/* ── 钩齿 ×3（buildBeamHook v5 J钩：原点=齿芯线根部，-Y 凸出）── */
+for (const dz of [-78.5, -3.5, 71.5]) {
+  const hook = new THREE.Mesh(buildBeamHook(), matTooth);
+  hook.position.set(1027.5, 24.5, dz);       /* 齿根 = 腿A内侧面，朝 -Y 凸出 20.3 */
+  scene.add(hook);
+}
+
+/* ── 相机与机位 ── */
+const camera = new THREE.PerspectiveCamera(50, innerWidth / innerHeight, 1, 5000);
+const shots = {
+  1: [[2077.5, -520, 645],   [2077.5, -10, 645]],    /* 齿面正视（沿+Y看挂片腿A） */
+  2: [[2300, -400, 800],     [2077.5, -20, 645]],    /* 斜视齿形 */
+  3: [[2077.5, -130, 665],   [2077.5, -32, 648]],    /* 齿特写 */
+  4: [[2100, -250, 1050],    [2077.5, -25, 645]],    /* 俯视凸出 */
+  5: [[1950, -650, 900],     [2040, -5, 660]],       /* 梁端装配全景 */
+  6: [[1150, -450, 645],     [2040, 0, 645]],        /* 侧视沿梁 */
+};
+const [cam, tgt] = shots[view] || shots[1];
+camera.position.set(...cam);
+camera.lookAt(...tgt);
+
+window.__rev = { renderer: null, scene, camera };
+window.__setcam = (a, b, c, d, e, f) => { camera.position.set(a, b, c); camera.lookAt(d, e, f); };
+
+const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+renderer.setSize(innerWidth, innerHeight);
+document.body.appendChild(renderer.domElement);
+window.__rev.renderer = renderer;
+(function loop() { renderer.render(scene, camera); requestAnimationFrame(loop); })();
+document.title = 'READY' + view;
+} catch (e) {
+  document.getElementById('err').style.display = 'block';
+  document.getElementById('err').textContent += 'RUNTIME_ERR: ' + (e.message || e);
+  document.title = 'RUNTIME_ERR';
+}
+</script></body></html>
