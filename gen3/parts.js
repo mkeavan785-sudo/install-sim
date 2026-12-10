@@ -532,6 +532,30 @@ export function buildTabV7(mirror = false) {
   return g;
 }
 
+/** LP0100 连接件（★ 2026-12-10 安装图重审补全——gen3 原缺失此件）：
+ *  L 形折弯锁定板 65宽(X)×60长(Y)×4厚(Q235B，LP0100_syA4_H 432DPI 识图)：
+ *  竖边 20 高（含折弯）+ 90° 横边 60 长；Ø12 孔 1 个 @ 距折弯内面★45/65宽居中；
+ *  4-C5 四角倒角（未建=已知近似）。
+ *  装配（LB8021 组件图下视图铁证）：每梁端 1 件，竖边贴柱前面板外侧、
+ *  横边伸向 mouth 区盖住柱腿、Ø12 孔对柱腿孔插 GB1028 压条端孔锁定防抬。
+ *  位置：孔距梁总成端 ★100 → X=±(1060−100)=±960；孔 z=梁底+45。
+ *  局部原点 = 竖边内面(Y0，贴柱面板)/横边底面(Z0)/件 X 居中；
+ *  front 梁 put y=b.y−24.5（竖边朝排外 −Y 厚 4）rz=0；back rz=180 自动镜像。 */
+export function buildLP0100() {
+  const legV = new THREE.BoxGeometry(65, 4, 20);    // 竖边：X65 × Y4(0..−4) × Z20
+  legV.translate(0, -2, 10);                        // Y −4..0、Z 0..20
+  const legH = new THREE.BoxGeometry(65, 60, 4);    // 横边：沿 Y 伸 60、厚 4(Z 0..4)
+  legH.translate(0, -30, 2);                        // Y −60..0、Z 0..4
+  /* Ø12 真穿孔：横边 Shape 无法与 Box 合并 → 用暗色短管示意孔（视觉惯例） */
+  const hole = new THREE.CylinderGeometry(6, 6, 4.4, 20);   // 轴 Z 穿横边 4 厚
+  hole.rotateX(Math.PI / 2);
+  hole.translate(0, -45, 2);                        // ★45 距折弯内面
+  tagMaterial(hole, 1);                             // 孔 = 暗色示意（materials[1]）
+  const g = mergeGeoms([legV, legH, hole]);
+  g.computeVertexNormals();
+  return g;
+}
+
 export function buildBeamHook() {
   /* 工坊 tooth 轮廓逐点（u=凸出 0..20.3, v=竖向 -11.2..+1.9）：
      顶边 1.9 → 水平臂端 12 → 外卷 R10 弧段 → 尖 R5 → 下垂 9.3 → 回钩口 0.9 → 根部 */

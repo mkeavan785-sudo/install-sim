@@ -28,7 +28,7 @@ import {
   buildBolt, buildWasher, buildNut, buildSimpleBox,
   buildHexBolt, buildFlangeNut, buildPlainWasher, buildSpringWasher,
   buildHexNut1, buildAnchorChem, buildBraceWasher, buildBeamHook,
-  buildBeamBodyV7, buildTabV7,
+  buildBeamBodyV7, buildTabV7, buildLP0100,
 } from "./parts.js";
 import {
   columnFaceTexture, columnLegTexture, bracketFaceTexture, beamTeethTexture,
@@ -255,16 +255,22 @@ export function createCore(container) {
     /* 【★★ 2026-12-10 建模工坊 v7 定稿反哺】LB8020 梁总成走参数化（工坊逐点同源），
      *   不再用 registry 旧网格（gen2 产物：挂片四处差异报废 + 卷边残迹）。
      *   TAB/TAB_L = 挂片左右件（buildTabV7），BHOOK 齿仍独立实例。 */
-    if (code === "LB8020" || code === "TAB" || code === "TAB_L") {
+    if (code === "LB8020" || code === "TAB" || code === "TAB_L" || code === "LP0100") {
       const k7 = "v7:" + code;
       if (!geoCache.has(k7)) geoCache.set(k7,
-        code === "LB8020" ? buildBeamBodyV7() : buildTabV7(code === "TAB_L"));
+        code === "LB8020" ? buildBeamBodyV7()
+        : code === "LP0100" ? buildLP0100() : buildTabV7(code === "TAB_L"));
       geo = geoCache.get(k7);
       const mk7 = "mats7:" + code;
       if (!matsCache.has(mk7)) {
-        const m2 = mat(code === "LB8020" ? DIMS.color.LB8020 : DIMS.color.BRACKET);
-        m2.side = THREE.DoubleSide;        // 挂片薄板双面（内腔可见）
-        matsCache.set(mk7, m2);
+        if (code === "LP0100") {
+          /* [钢色本体, 暗色孔示意]——ExtrudeGeometry/Box 自带正确 groups，数组材质安全 */
+          matsCache.set(mk7, [mat(DIMS.color.BRACKET), mat(0x111111)]);
+        } else {
+          const m2 = mat(code === "LB8020" ? DIMS.color.LB8020 : DIMS.color.BRACKET);
+          m2.side = THREE.DoubleSide;      // 挂片薄板双面（内腔可见）
+          matsCache.set(mk7, m2);
+        }
       }
       mats = matsCache.get(mk7);
       return { geo, mats };
@@ -521,11 +527,19 @@ export function createCore(container) {
        *   front 右端=TAB(腿B −X)/左端=TAB_L，back 反之。 */
       const backRz = b.side === "back" ? 180 : 0;
       const tabSgn = b.side === "front" ? 1 : -1;      // 腿A 内面方向（mouth 反侧）
+      /* ★ 2026-12-10 安装图重审修正：挂片孔世界 Y=727/802（安装图 CAD 块圆心实测，
+       *   孔距 75 ✓）⇒ 挂片中心 = 梁中心 −4.5（挂片下端低于梁底 62.5——渲染图端板
+       *   大幅下伸吻合）；挂片/齿/LP0100 摆 z 一律以 tabZ 为基准。 */
+      const tabZ = b.z_top - 4.5;
       put("LB8020", "beam", cx, b.y, b.z_top, 0, 0, backRz);
       put(b.side === "front" ? "TAB" : "TAB_L", "beam",
-          cx + 1027.5, b.y + tabSgn * 24.5, b.z_top, 0, 0, backRz);
+          cx + 1027.5, b.y + tabSgn * 24.5, tabZ, 0, 0, backRz);
       put(b.side === "front" ? "TAB_L" : "TAB", "beam",
-          cx - 1027.5, b.y + tabSgn * 24.5, b.z_top, 0, 0, backRz);
+          cx - 1027.5, b.y + tabSgn * 24.5, tabZ, 0, 0, backRz);
+      /* LP0100 锁定板 ×2/梁（★100 距总成端→X=±960；竖边贴柱面板外侧、
+       *   横边伸 mouth；孔 z=梁底+45 → put z=梁底+43+2=梁中心+5）；back 翻转镜像。 */
+      put("LP0100", "beam", cx + 960, b.y - tabSgn * 24.5, b.z_top + 3, 0, 0, backRz);
+      put("LP0100", "beam", cx - 960, b.y - tabSgn * 24.5, b.z_top + 3, 0, 0, backRz);
       const LB = getRules().place.LB8020;        // ★ 螺栓规则来自规律库
       const zk = b.z_top + LB.bolt_z_off;        // 最顶孔（只装这颗，R-19 第12项）
       const sY = b.side === "front" ? 1 : -1;    // 片深外侧方向（螺栓头侧）
@@ -548,7 +562,7 @@ export function createCore(container) {
           for (const sx of [-1, 1]) {
             const rootX = cx + sx * 1027.5;              // 齿芯线 = 腿A 中心（v7）
             put("BHOOK", "fastener", rootX, b.y + tabSgn * 25.5,
-                b.z_top + dy, 0, 0, backRz);
+                tabZ + dy, 0, 0, backRz);
           }
         }
       }
