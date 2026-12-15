@@ -40,7 +40,7 @@ let regDec = null;
 const geoCache = new Map();
 async function ensureRegistry() {
   if (regDec) return;
-  regDec = await (await fetch("./registry_dec.json")).json();
+  regDec = await (await fetch("./registry_dec.json?v=20261211d")).json();
 }
 function decodeRegistry(entry) {
   const bin = window.atob(entry.P64);

@@ -211,6 +211,20 @@
 
 <div id="toolbar">
   <button id="btnAll">整库总览</button>
+  <span style="margin-left:8px">
+    <button class="prog" data-p="25">建模25%</button>
+    <button class="prog" data-p="50">建模50%</button>
+    <button class="prog" data-p="100">建模100%</button>
+  </span>
+  <script>
+    document.querySelectorAll("button.prog").forEach(b => b.onclick = () => {
+      const u = new URL(location.href); u.searchParams.set("p", b.dataset.p); location.href = u;
+    });
+    const cur = new URLSearchParams(location.search).get("p") || "25";
+    document.querySelectorAll("button.prog").forEach(b => {
+      if (b.dataset.p === cur) { b.style.background = "#2f6fb2"; b.style.color = "#fff"; }
+    });
+  </script>
   <button id="btnTop">顶视</button>
   <button id="btnFront">第一榀正视</button>
 </div>
@@ -392,23 +406,23 @@
      modulepreload 让 17 个模块 + vendor/three + registry_dec 首屏并行拉取，
      总耗时从 串行层数×延迟 变成 最大单文件耗时 -->
 <link rel="modulepreload" href="../vendor/three.module.js">
-<link rel="modulepreload" href="./main.js">
-<link rel="modulepreload" href="./core.js">
-<link rel="modulepreload" href="./spec.js">
-<link rel="modulepreload" href="./rules.js">
-<link rel="modulepreload" href="./parts.js">
-<link rel="modulepreload" href="./textures.js">
-<link rel="modulepreload" href="./fastener_family.js">
-<link rel="modulepreload" href="./ui.js">
-<link rel="modulepreload" href="./panels.js">
-<link rel="modulepreload" href="./undo.js">
+<link rel="modulepreload" href="./main.js?v=20261211d">
+<link rel="modulepreload" href="./core.js?v=20261211d">
+<link rel="modulepreload" href="./spec.js?v=20261211d">
+<link rel="modulepreload" href="./rules.js?v=20261211d">
+<link rel="modulepreload" href="./parts.js?v=20261211d">
+<link rel="modulepreload" href="./textures.js?v=20261211d">
+<link rel="modulepreload" href="./fastener_family.js?v=20261211d">
+<link rel="modulepreload" href="./ui.js?v=20261211d">
+<link rel="modulepreload" href="./panels.js?v=20261211d">
+<link rel="modulepreload" href="./undo.js?v=20261211d">
 <link rel="modulepreload" href="./diy.js">
 <link rel="modulepreload" href="./modules.js">
 <link rel="modulepreload" href="./study.js">
 <link rel="modulepreload" href="./lib.js">
 <link rel="modulepreload" href="./modfix.js">
 <link rel="modulepreload" href="./materials.js">
-<link rel="preload" href="./registry_dec.json" as="fetch" crossorigin>
-<script type="module" src="./main.js"></script>
+<link rel="preload" href="./registry_dec.json?v=20261211d" as="fetch" crossorigin>
+<script type="module" src="./main.js?v=20261211d"></script>
 </body>
 </html>

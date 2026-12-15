@@ -39,7 +39,7 @@ export function createDiy(core) {
   const regGeoCache = new Map();
   async function ensureRegistry() {
     if (regFullData) return;
-    regFullData = await (await fetch("./registry.json")).json();
+    regFullData = await (await fetch("./registry.json?v=20261211d")).json();
   }
   function decodeRegistry(entry) {
     const bin = window.atob(entry.P64);

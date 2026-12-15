@@ -113,7 +113,7 @@ export function createLibrary(api) {
     try {
       /* ★ 小样用轻量 registry_dec（秒级）——全精度 registry.json 首次拉取 ~30s，
        *   只留给第二幕 enter()（CAD 特写必须全精度） */
-      if (!dec) dec = await (await fetch("./registry_dec.json")).json();
+      if (!dec) dec = await (await fetch("./registry_dec.json?v=20261211d")).json();
       for (const code of LIB_CODES) {
         const card = document.createElement("div");
         card.className = "libCard";

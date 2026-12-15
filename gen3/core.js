@@ -90,7 +90,7 @@ export function createCore(container) {
   camera.up.set(0, 0, 1);                       // ★ Z-up（warehouse 坐标系）
 
   const renderer = new THREE.WebGLRenderer({ antialias: true });
-  renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+  renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));   // ★12-11 性能：像素比封顶 1.5
   container.appendChild(renderer.domElement);
 
   const controls = new OrbitControls(camera, renderer.domElement);
@@ -190,7 +190,7 @@ export function createCore(container) {
 
   /* 图层组（按大类） */
   const layers = {};
-  for (const k of ["upright", "brace", "beam", "bracket", "fastener"]) {
+  for (const k of ["upright", "brace", "beam", "bracket", "fastener", "tiebar", "toprail", "hangbeam", "topbeam"]) {
     layers[k] = new THREE.Group();
     layers[k].visible = true;
     scene.add(layers[k]);
@@ -214,6 +214,10 @@ export function createCore(container) {
    *   registry_dec.json = 减面版（整库 InstancedMesh 用，10.7M tris）
    *   registry.json     = 全精度版（DIY 特写用，仅渲染一两件） */
   let regDec = null, regFull = null;
+  /* 【12-11 性能分级】构建进度：默认只建 25%（?p=25/50/100 URL 参数可调）——
+   *   put() 按跨过滤：保留 x ≤ 前段跨位（建模进度沿库长推进），UI 三档按钮切换（页面重载） */
+  const PROG = Math.min(1, Math.max(0.05, parseFloat(new URLSearchParams(location.search).get('p') || '25') / 100)) || 0.25;
+  let bayLimitX = Infinity;
   function decodeRegistry(entry) {
     const bin = window.atob(entry.P64);
     const n = bin.length / 4;
@@ -255,6 +259,17 @@ export function createCore(container) {
     /* 【★★ 2026-12-10 建模工坊 v7 定稿反哺】LB8020 梁总成走参数化（工坊逐点同源），
      *   不再用 registry 旧网格（gen2 产物：挂片四处差异报废 + 卷边残迹）。
      *   TAB/TAB_L = 挂片左右件（buildTabV7），BHOOK 齿仍独立实例。 */
+    if (code === "LB8023" || code === "LB8024") {
+      /* 【12-11 反哺3】顶横梁层梁体：LB8023(非背拉列上梁)/LB8024(背拉列)——
+       *   截面同 LB8020 C抱合 49×80（图纸专项剖面挂账，先用 V8 同形低模） */
+      const k7 = "v8:" + code;
+      if (!geoCache.has(k7)) geoCache.set(k7, buildBeamBodyV8());
+      geo = geoCache.get(k7);
+      const mk7 = "mats7:" + code;
+      if (!matsCache.has(mk7)) matsCache.set(mk7, mat(DIMS.color[code] || DIMS.color.LB8020));
+      mats = matsCache.get(mk7);
+      return { geo, mats };
+    }
     if (code === "LB8020" || code === "TAB" || code === "TAB_L" || code === "LP0100") {
       const k7 = "v7:" + code;
       if (!geoCache.has(k7)) geoCache.set(k7,
@@ -407,14 +422,21 @@ export function createCore(container) {
   async function load(onProgress = () => {}) {
     const t0 = performance.now();
     onProgress(5, "读取布局数据…");
-    const wh = await (await fetch("./data.json")).json();
+    const wh = await (await fetch("./data.json?v=20261211d")).json();
     whData = wh;                               // diy.js 取邻居/榀片数据用
-    regDec = await (await fetch("./registry_dec.json")).json();  // CAD 实体减面网格
+    regDec = await (await fetch("./registry_dec.json?v=20261211d")).json();  // CAD 实体减面网格
     await loadRules();                                           // ★ 规律库（单一事实源）
     const S = wh.summary, bayW = S["货格宽"];
+    /* ★进度分级：bayLimitX = 前段跨界（progress × 全长 + 一跨余量，让末跨完整） */
+    {
+      const xsAll = [...new Set(wh.columns.map(c => c.x))].sort((a, b) => a - b);
+      const keep = Math.max(1, Math.round(xsAll.length * PROG));
+      bayLimitX = xsAll[Math.min(keep, xsAll.length) - 1] + bayW - 1;
+    }
 
     /* 实例表直接用 core 作用域的 instances（ui.js 可读写实例位置） */
     const put = (code, layer, x, y, z, rx = 0, ry = 0, rz = 0, geoKey = null, quat = null) => {
+      if (x > bayLimitX) return;                        // ★进度分级：库长方向只建前段
       if (!instances.has(code)) instances.set(code, { layer, list: [] });
       instances.get(code).list.push({ x, y, z, rx, ry, rz, geoKey, quat });
     };
@@ -487,6 +509,57 @@ export function createCore(container) {
           br.y, br.z, 0, 0, 0, null, q.toArray());
     }
 
+    /* 【★ 2026-12-11 模块1反哺2：天轨/吊梁系统（沿巷道）】
+     *   BOM 实据：天轨 DB3161 100×100×10t×8398L×35段（每线 9 段、DP5018 对接板×47≈45✓）；
+     *   吊梁 A1016301 45×110×2.5t×2222L（每跨一根×5巷道，BOM 短梁196≈175✓）。
+     *   台账「天轨/吊梁/集电轨沿巷道」+ texts 5 条巷道中心线；段上 1050 步距孔=吊梁挂点。
+     *   高度推定挂账：天轨 z=21850（柱顶 21731 上方）、吊梁 z=21690——需 DXF/剖面核。 */
+    {
+      const AISLES = [4563.5, 10390.5, 16217.5, 22044.5, 27871.5];   // 巷道中心（组间 2527✓台账）
+      const bayXs = [...new Set(wh.columns.map(c => c.x))].sort((a, b) => a - b);
+      const nSeg = 9, step = 73500 / nSeg;                           // 8166.7（段长8398搭接于接头区）
+      const qX = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(
+        new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, 0, 1), new THREE.Vector3(1, 0, 0)));
+      for (const yA of AISLES) {
+        for (let k = 0; k < nSeg; k++) {
+          put("DB3161", "toprail", step * (k + 0.5), yA, 21850, 0, 0, 0, null, qX.toArray());
+        }
+        for (let bi = 0; bi < bayXs.length - 1; bi++) {
+          put("A1016301", "hangbeam", (bayXs[bi] + bayXs[bi + 1]) / 2, yA, 21690,
+              0, 0, 0, null, qX.toArray());
+        }
+      }
+    }
+
+    /* 【★ 2026-12-11 反哺3：顶横梁层（柱顶区 21275..21505）——安装图顶横梁组主视图实锤】
+     *   构成（assembly_tree）：非背拉列 = LB8023(上)+LB8020(下) 双梁；背拉列 = LB8024 单梁
+     *   +GB1028 D31×2140 斜拉×2（0.5732rad，端点锚位未证实=挂账待 DXF）。
+     *   层高推定自块 bbox：上梁顶 21505（与顶件板 21500 齐平带）、下梁 21275..21355。
+     *   布位：20 柱线 × 35 跨（与 18910 层同模式）；背拉列=y1350/1950（缺口两侧）共10线。 */
+    {
+      const BANKS2 = [0, 5827, 11654, 17481, 23308];
+      const bayXs2 = [...new Set(wh.columns.map(c => c.x))].sort((a, b) => a - b);
+      const gapLines = [];                                  // 背拉列（缺口两侧）
+      const plainLines = [];                                // 非背拉列
+      for (const g0 of BANKS2) {
+        gapLines.push(g0 + 1350, g0 + 1950);
+        plainLines.push(g0, g0 + 3300);
+      }
+      for (const y of plainLines) {
+        for (let bi = 0; bi < bayXs2.length - 1; bi++) {
+          const mx = (bayXs2[bi] + bayXs2[bi + 1]) / 2;
+          put("LB8023", "topbeam", mx, y, 21484.5, 0, 0, 0);   // 上梁 41 高推定（顶 21505）
+          put("LB8020A", "topbeam", mx, y, 21315, 0, 0, 0);    // 下梁（含端部装配，v7 同款）
+        }
+      }
+      for (const y of gapLines) {
+        for (let bi = 0; bi < bayXs2.length - 1; bi++) {
+          const mx = (bayXs2[bi] + bayXs2[bi + 1]) / 2;
+          put("LB8024", "topbeam", mx, y, 21315, 0, 0, 0);
+        }
+      }
+    }
+
     /* 斜撑长螺栓（gen2：同一立柱侧孔位共用一套长螺栓 M10×60，贯穿两斜撑端孔+柱腿，
      *   轴沿排方向 X；垫圈 −X 头侧 / 螺母 +X）。端孔位 = 中心 ± C·half / ± S·half，
      *   half = L/2（data L 即孔距），C/S 取 |deg|；孔位按榀片去重。 */
@@ -545,47 +618,25 @@ export function createCore(container) {
        *   钩齿 ×3 从挂片外面向排内凸出，嵌入面板水滴槽（slot tip 相位 78+40=78，
        *   齿 z=柱心列 679/754/829 ✓ 安装图 727/802 孔同列系）；齿 x=柱心±30；
        *   梁体 V8 长 2036.8 = 柱心距 2100 − 2×31.6，梁端抵挂片、双梁间隙 63.2 ✓。 */
-      const tabZ = b.z_top - 2.5;
       const colL = b.x, colR = b.x + bayW;             // 两端柱心
-      put("LB8020", "beam", cx, b.y, b.z_top, 0, 0, backRz);
-      /* 端别 → 挂片镜像：右端(B:TAB/F:TAB_L)、左端(B:TAB_L/F:TAB)——腿B 包角朝柱 */
-      put(b.side === "front" ? "TAB_L" : "TAB", "beam",
-          colR - 30, b.y + sY * 3.25, tabZ, 0, 0, backRz);
-      put(b.side === "front" ? "TAB" : "TAB_L", "beam",
-          colL + 30, b.y + sY * 3.25, tabZ, 0, 0, backRz);
+      /* 【★★ 12-11 用户令：梁端装配 = 模块1 LB8020_v7 定稿网格 LB8020A 原样反哺——
+       *   梁+双挂片+6 J钩齿一体（训练结晶：腿B贴柱背板包柱角@±999.375、腿A中心
+       *   ±1027.5贴梁腹板外、J钩齿×3建在腿A(齿位24/99/174,凸出+Y朝柱腿)、
+       *   2-Ø11@72/147+Ø10工艺孔@188）。buildTabV7/BHOOK 参数化重组退役——
+       *   用户：模块1训练很足，勿再重复做错。 */
+      /* z−2.5：v7 网格齿(−78.5/−3.5/+71.5)落地柱槽相位 679/754/829（12-10 实测），
+       *   腿A孔 +44.5−2.5=+42=柱孔行 802 ✓（网格内含挂片/齿，勿再参数化重组） */
+      put("LB8020A", "beam", cx, b.y, b.z_top - 2.5, 0, 0, backRz);
       /* LP0100 锁定板 ×2/梁：竖边贴柱背板外面（colY+sY·52）、对准孔列（柱心） */
       put("LP0100", "beam", colR, b.y, b.z_top + 3, 0, 0, backRz);   // 竖边贴背板外面
       put("LP0100", "beam", colL, b.y, b.z_top + 3, 0, 0, backRz);
       /* 【12-10 用户铁律】图纸未画层板/围网=不存在——层板摆位删除，勿再瞎编 */
-      const LB = getRules().place.LB8020;        // ★ 螺栓规则来自规律库
-      const zk = b.z_top + LB.bolt_z_off;        // 最顶孔（只装这颗，R-19 第12项）
-      /* 【★★ 2026-12-09 建模工坊 v5/v6/v7 定稿反哺】钩齿 = 方截面 3.8×3.8 J 钩杆
-       *   （水平臂12+外卷R10+尖R5+钩口0.9±0.1+下垂9.3，总凸出 20.3）——
-       *   替换旧"斜轴滚卷钩"（详见 parts.buildBeamHook 注释与工坊 tooth 轮廓）。
-       *   v5 用户定稿：齿从腿A内侧面朝内凸出（朝梁体开口/立柱步距槽）；
-       *   芯线 x = 挂片腿A 中心 ±1027.5（v7 二轮反推后腿A位置，±995..1060 的中央）；
-       *   齿根 y = 梁 mouth 面 ±24.5（腿A 内侧面），z = 挂片中心 + 齿位
-       *   （−78.5/−3.5/+71.5 = 局部 24/99/174 − 102.5，间距 75）。
-       *   front 梁 mouth −Y → 齿朝 −Y(rz=0)；back 梁 mouth +Y → ry 后齿朝 +Y
-       *   用 rz=180（翻 X/Y 保 Z——齿形 Z 不对称，ry=180 会把齿竖向翻反）。 */
-      {
-        /* ★12-10 四点指正：齿嵌入面板水滴槽（slot tip 相位 78 → 齿 z 679/754/829 ✓），
-         *   齿 x = 挂片中心 = 柱心±30（双排列 hole_col=60），齿根 y = 挂片外面
-         *   colY+sY·3.25，凸出朝排内（rz=backRz 自动方向）嵌入槽中挂扣。 */
-        const hookDy = [-78.5, -3.5, 71.5];
-        for (const dy of hookDy) {
-          put("BHOOK", "fastener", colR - 30, b.y + sY * 3.25, tabZ + dy, 0, 0, backRz);
-          put("BHOOK", "fastener", colL + 30, b.y + sY * 3.25, tabZ + dy, 0, 0, backRz);
-        }
-      }
-      /* ★12-10 穿模修复：螺栓轴 Y 穿【挂片腿A(柱心±30, 厚3.25) + 面板(2)】，
-       *   栓体中心 y = colY+sY·17.75（栓长29 → 跨面板内外），螺母在内侧面板孔位。 */
-      for (const px of [b.x + 30, b.x + bayW - 30]) {
-        for (const bx of [px - LB.bolt_x_pair, px + LB.bolt_x_pair]) {  // 双排孔两列
-          put("BOLT", "fastener", bx, b.y + sY * 8.5, zk, -90 * sY, 0, 0);   // 栓跨面板内外
-          put("WASHER", "fastener", bx, b.y + sY * 5.5, zk, -90 * sY, 0, 0);
-          put("NUT", "fastener", bx, b.y - sY * 6, zk, -90 * sY, 0, 0);      // 螺母贴面板内面
-        }
+      /* ★12-11 训练定稿：每挂片 1 颗螺栓，穿腿A上孔（网格局部 x=±1027.5、z=+44.5）——
+       *   栓轴沿片深 Y、rx=90·sY（头在 mouth 侧），杆穿腿A(24.5..27.75)入柱腿；
+       *   自攻入柱腿无螺母（训练装配向，螺母退役） */
+      for (const px of [cx - 1027.5, cx + 1027.5]) {
+        put("BOLT", "fastener", px, b.y + sY * 30, b.z_top + 42, 90 * sY, 0, 0);
+        put("WASHER", "fastener", px, b.y + sY * 22.5, b.z_top + 42, 90 * sY, 0, 0);
       }
     }
 
@@ -594,25 +645,26 @@ export function createCore(container) {
      *   柱顶件 vs 柱顶——验收不靠目测，靠场景里的数字。 */
     if (typeof location !== "undefined" && location.search.indexOf("audit") >= 0) {
       const pick = (c, n) => (instances.get(c) ? instances.get(c).list.slice(0, n) : []);
-      const beam0 = pick("LB8020", 2), tab = pick("TAB", 2), tabL = pick("TAB_L", 2);
-      const hook = pick("BHOOK", 6), top = pick("ZP6106", 2), bolt = pick("BOLT", 4);
+      const cnt = (c) => (instances.get(c) ? instances.get(c).list.length : 0);
+      const beam0 = pick("LB8020A", 2), top = pick("ZP6106", 2), bolt = pick("BOLT", 4);
       const audit = {
         bayW: bayW,
-        梁: beam0.map(o => [o.x, o.y, o.z]),
-        梁长: 2036.8,
-        挂片TAB: tab.map(o => [o.x, o.y, o.z]),
-        挂片TAB_L: tabL.map(o => [o.x, o.y, o.z]),
-        齿: hook.map(o => [o.x, o.y, o.z]),
+        梁总成: beam0.map(o => [o.x, o.y, o.z, o.rz]),
+        梁总成说明: "LB8020A=模块1 v7定稿网格(梁体1956+双挂片+6 J钩齿一体,腿A±1027.5,齿24/99/174)",
         螺栓: bolt.map(o => [o.x, o.y, o.z]),
         柱顶件: top.map(o => [o.x, o.y, o.z, o.rz]),
         柱x: wh.columns.slice(0, 3).map(c => c.x),
+        天轨吊梁: { 天轨段: cnt("DB3161"), 吊梁: cnt("A1016301") },
+        天轨吊梁期待: { 天轨段: "5巷道×9段=45", 吊梁: "35跨×5巷道=175" },
+        顶横梁层: { LB8023: cnt("LB8023"), 顶下梁: cnt("LB8020A"), LB8024: cnt("LB8024") },
+        顶横梁期待: { LB8023: "10线×35跨=350", 顶下梁: "350(另有承载层同码)", LB8024: "10线×35跨=350" },
         期待: {
-          挂片x: "柱心±30", 梁: "柱心距2100内长2036.8→端距柱心31.6",
-          双梁间隙: 63.2, 齿x: "柱心±30", 齿z相位: 4, 螺栓x: "柱心±30∓4",
-          柱顶件: "dz-231后顶板21494..21500贴柱顶21425"
+          挂片: "v7定稿内置(腿B@±999.375包柱角,腿A@±1027.5,齿24/99/174)",
+          螺栓x: "梁心±1027.5", 螺栓z: "梁层+42(=柱孔行802,腿A孔72)",
+          柱顶件: "dy∓29对腔套入"
         }
       };
-      window.__AUDIT__ = audit; console.log("AUDIT:" + JSON.stringify(audit));
+      audit.构建进度 = Math.round(PROG * 100) + "%"; window.__AUDIT__ = audit; console.log("AUDIT:" + JSON.stringify(audit));
     }
     onProgress(80, "生成参数化几何…");
     const dummy = new THREE.Object3D();
@@ -657,8 +709,8 @@ export function createCore(container) {
     {
       const warn = [];
       const bolts = instances.get("BOLT");
-      /* 梁螺栓 33600（4×8400）+ 斜撑长螺栓（每榀片独立孔位去重） */
-      const nBeamBolts = 4 * wh.beams.length;
+      /* 梁螺栓 2/梁（12-11 训练定稿：每挂片 1 颗×2端）+ 斜撑长螺栓（每榀片独立孔位去重） */
+      const nBeamBolts = 2 * wh.beams.length;
       const nBraceHoles = (() => { const seen2 = new Set();
         for (const br of wh.braces) {
           if (br.deg === 0 || br.up === null) continue;
@@ -682,10 +734,8 @@ export function createCore(container) {
       const nHP = instances.get("HP1002").list.length;
       if (nHP !== nBraceHoles)
         warn.push(`HP1002 大垫圈 ${nHP} ≠ 斜撑端孔 ${nBraceHoles}`);
-      /* 钩型挂齿（2026-12-03 用户教学定案）：每梁 3 高 × 2 端 = 6 */
-      const nHook = instances.get("BHOOK").list.length;
-      if (nHook !== 6 * wh.beams.length)
-        warn.push(`钩型挂齿 ${nHook} ≠ 6×梁数 ${6 * wh.beams.length}`);
+      /* 【12-11】钩型挂齿已内置 LB8020A 网格（v7 定稿：腿A上 3 齿/端）——BHOOK 独立实例退役，
+       *   齿位/齿向由 registry 网格保证（建模工坊 LB8020_v7 = 用户训练定稿），不再运行时计数 */
       for (const b2 of bolts.list)
         if (Math.abs(((b2.z % 75) + 75) % 75 - 52) > 0.6)
           { warn.push(`螺栓 z=${b2.z} 相位 ≠ 52(mod75)`); break; }
@@ -693,12 +743,12 @@ export function createCore(container) {
       if (Math.min(...zb.list.map(q => q.z)) !== 40)
         warn.push("下节立柱下端面 ≠ 40");
       const topC = instances.get("ZP6106").list[0].z;
-      if (Math.abs((topC + 153) - 21500) > 1) warn.push(`顶板上表面 ${topC + 153} ≠ 21500`);
+      if (Math.abs((topC + 3) - 21500) > 1) warn.push(`顶板上表面 ${topC + 3} ≠ 21500`);   // v6 真形网格顶=局部+3
       const fN = wh.braces.filter(b3 => b3.side === "F" && b3.deg !== 0).length;
       const bN = wh.braces.filter(b3 => b3.side === "B" && b3.deg !== 0).length;
       if (Math.abs(fN - bN) > 720) warn.push("斜撑 F/B 不平衡");
       if (warn.length) console.warn("★ 模型验收器警告：\n- " + warn.join("\n- "));
-      else console.log("★ 模型验收器：关键事实全部通过（梁螺栓33600/斜撑长螺栓/化锚1440/HP1002/相位52/柱底40/顶板上表面21500）");
+      else console.log("★ 模型验收器：关键事实全部通过（梁螺栓2/梁·腿A孔/斜撑长螺栓/化锚1440/HP1002/相位52/柱底40/顶板上表面21500）");
     }
 
     onProgress(100, "就绪");

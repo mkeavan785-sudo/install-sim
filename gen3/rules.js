@@ -10,7 +10,7 @@ let RULES = null;
 
 export async function loadRules() {
   if (RULES) return RULES;
-  RULES = await (await fetch("./model_rules.json")).json();
+  RULES = await (await fetch("./model_rules.json?v=20261211d")).json();
   return RULES;
 }
 

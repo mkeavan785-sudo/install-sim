@@ -277,14 +277,24 @@ export function buildHexBolt(gb, d, L) {
   head.rotateX(Math.PI / 2);                        // 轴 Y→Z
   head.translate(0, 0, gb.k / 2);
   tagMaterial(head, 0);
-  const shank = new THREE.CylinderGeometry(d / 2, d / 2, L, 10, 1);  // 10 段：圆度 vs 面数平衡
+  const shank = new THREE.CylinderGeometry(d / 2, d / 2, L, 6, 1);  // 10 段：圆度 vs 面数平衡
   shank.rotateX(Math.PI / 2);                       // 轴 Y→Z
   shank.translate(0, 0, -L / 2);
   tagMaterial(shank, 1);
   const tex = threadTexture();
   tex.repeat.set(Math.max(1, Math.round((Math.PI * d) / gb.P)),   // 周向圈数
                  Math.max(1, Math.round(L / gb.P)));              // 轴向圈数
-  const g = mergeGeoms([head, shank]);
+  /* 【12-11 反哺】杆身螺纹改几何凸环（模块1 FASTENER_v3.2 同款样式——纯贴图远看是圆疙瘩，
+   *   用户指认"螺栓款式啥也没改"）：尾段 5 道凸环 r+0.35×1.1，与贴图并存 */
+  const rings = [];
+  for (let i = 0; i < 5; i++) {
+    const rg = new THREE.CylinderGeometry(d / 2 + 0.35, d / 2 + 0.35, 1.1, 6, 1);
+    rg.rotateX(Math.PI / 2);
+    rg.translate(0, 0, -L / 2 + 2.2 + i * 1.8);
+    tagMaterial(rg, 1);
+    rings.push(rg);
+  }
+  const g = mergeGeoms([head, shank, ...rings]);
   return { geo: g, mats: [
     new THREE.MeshLambertMaterial({ color: STEEL_DARK }),
     new THREE.MeshLambertMaterial({ color: 0xffffff, map: tex }),
@@ -510,30 +520,22 @@ export function buildBeamBodyV7() {
  *  结构=外环 49×80 t1.5 + 内环 hole → 薄壁闭合管；钩=上/下缘内侧纵条（全长延伸）。
  *  坐标同 V7：X=梁长 / Y=片深 / Z=高，原点=梁体中心。 */
 export function buildBeamBodyV8() {
-  const L = 2036.8, t = 1.5, W = 49, H = 80;   // ★12-10 四点指正：梁端抵挂片(柱心∓31.6)，双梁间隙63.2
-  const hw = W / 2, hh = H / 2;
-  const s = new THREE.Shape();                       // 外环（XY: x=片深 y=高）
-  s.moveTo(-hw, -hh); s.lineTo(hw, -hh); s.lineTo(hw, hh);
-  s.lineTo(-hw, hh); s.closePath();
-  const hole = new THREE.Path();                     // 内环（内缩 t）
-  hole.moveTo(-hw + t, -hh + t); hole.lineTo(hw - t, -hh + t);
-  hole.lineTo(hw - t, hh - t); hole.lineTo(-hw + t, hh - t);
-  hole.closePath();
-  s.holes.push(hole);
+  /* ★12-11 用户令整改：截面=建模工坊 LB8020_v7 sec 逐点同源（C抱合 49×80×1.5、
+   *   腹板偏背侧、1.5 卷边唇、开口朝 mouth）——替换 12-10 的"矩形闭口管"近似
+   *   （用户：模块1外形是对的，平台却用了简化版）。梁体长 1956（v7 同源），
+   *   总成 ★(L+42)=1998+挂片（BOM 口径），挂片由 TAB/TAB_L/BHOOK 参数化承担。 */
+  const L = 1956;
+  const s = new THREE.Shape();
+  const sec = [[24.5,40],[-24.5,40],[-24.5,38.5],[23,38.5],[23,-38.5],[-24.5,-38.5],[-24.5,-40],[24.5,-40]];
+  s.moveTo(sec[0][0], sec[0][1]);
+  for (let i = 1; i < sec.length; i++) s.lineTo(sec[i][0], sec[i][1]);
+  s.closePath();
   const tube = new THREE.ExtrudeGeometry(s, { depth: L, bevelEnabled: false });
   tube.translate(0, 0, -L / 2);
   tube.rotateY(Math.PI / 2); tube.rotateX(Math.PI / 2);   // → (X长, Y片深, Z高)
-  /* 上/下缘内钩条 ×4：贴缘内壁、沿全长（截面 X12×Z12，X=±(11..23) 中间留
-   *  挂片咬合空档、Z=缘内壁向下/上 12）——LB8007 图 12/17 与 20/25 区近似 */
-  const hooks = [];
-  for (const sz of [[11, 23, hh - t - 12, hh - t], [11, 23, -hh + t, -hh + t + 12]]) {
-    for (const sx of [[sz[0], sz[1]], [-sz[1], -sz[0]]]) {
-      const hk = new THREE.BoxGeometry(sx[1] - sx[0], L, sz[3] - sz[2]);
-      hk.translate((sx[0] + sx[1]) / 2, 0, (sz[2] + sz[3]) / 2);
-      hooks.push(hk);
-    }
-  }
-  const g = mergeGeoms([tube, ...hooks]);
+  /* 【12-11 用户令：删梁中间四根立方体】上/下缘内钩条×4 已删——
+   *   官方 SYA4_H 无此构件（12-10 行业审视补建属瞎编），删除后梁腔内空置 */
+  const g = mergeGeoms([tube]);
   /* 八字收口（★12-10 行业审视补建）：两端 21mm 断面渐缩 24%——LB8007 图端部
    *   折弯插入导向；对合并体全部顶点按 |X| 距端距离渐缩（梁体+内钩同步收） */
   const posA = g.attributes.position;
@@ -566,7 +568,7 @@ export function buildTabV7(mirror = false) {
   s.closePath();
   const hole = (cy, r) => {                // 圆孔（Path 顺时针 = hole 约定）
     const p = new THREE.Path();
-    p.absarc(0, cy, r, 0, Math.PI * 2, true);
+    p.absarc(mirror ? 22.5 : -22.5, cy, r, 0, Math.PI * 2, true);   // ★12-11 孔对柱孔列(柱心±30)：挂片中心柱心∓52.5 + 22.5 朝柱侧
     return p;
   };
   s.holes.push(hole(-30.5, 5.5), hole(44.5, 5.5), hole(85.5, 5.0));
